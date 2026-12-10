@@ -13,7 +13,7 @@
 ! limitations under the License.
 
 module test_timer
-   use mctc_env_accuracy, only : wp
+   use mctc_env_accuracy, only : wp, i8
    use mctc_env_testing, only : new_unittest, unittest_type, error_type, check
    use mctc_env_timer, only : timer_type, format_time
    implicit none
@@ -54,18 +54,43 @@ subroutine test_push_pop(error)
 
    type(error_type), allocatable, intent(out) :: error
    type(timer_type) :: tmr
-   real(wp) :: elapsed
-   integer :: t0, tnow, rate
+   real(wp) :: elapsed, stopped
+   integer(i8) :: t0, tnow, rate
 
-   ! start the timer record
+   ! Check availability of the system clock
+   call system_clock(count_rate=rate)
+   call check(error, rate > 0_i8, .true.)
+   if (allocated(error)) return
+
+   ! Start the timer record
    call tmr%push("test")
 
-   ! busy-wait for a small positive time interval
-   call sleep(1)
+   ! Busy-wait for approximately 10 ms
+   call system_clock(t0)
+   do
+      call system_clock(tnow)
+      if (tnow - t0 >= max(1_i8, rate / 100_i8)) exit
+   end do
 
+   ! Check that the elapsed time is positive
    elapsed = tmr%get("test")
+   call check(error, elapsed > 0.0_wp, .true.)
+   if (allocated(error)) return
 
-   call check(error, elapsed > 1.0_wp, .true., "timer elapsed time must be positive")
+   ! Stop the timer record
+   call tmr%pop()
+
+   ! Check that the stopped time is at least the previously elapsed time
+   stopped = tmr%get("test")
+   call check(error, stopped >= elapsed, .true.)
+   if (allocated(error)) return
+
+   ! Check that the stopped timer remains unchanged
+   call check(error, tmr%get("test") == stopped, .true.)
+   if (allocated(error)) return
+
+   ! Check that an unknown timer returns zero
+   call check(error, tmr%get("unknown"), 0.0_wp)
 
 end subroutine test_push_pop
 
