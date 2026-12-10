@@ -18,7 +18,7 @@ module test_data
    use mctc_env, only : wp
    use mctc_env_testing, only : new_unittest, unittest_type, error_type, &
    & test_failed, check
-   use mctc_io_codata2018, only : electron_mass_in_u
+   use mctc_io_convert, only : datoau
    use mctc_io_structure, only : structure_type
    use testsuite_structure, only : get_structure
    implicit none
@@ -264,10 +264,10 @@ contains
 
       call check(error, get_atomic_mass("C"), get_atomic_mass(6))
       if (allocated(error)) return
-      call check(error, get_atomic_mass("Am"), get_atomic_mass(95))
       if (allocated(error)) return
-      call check(error, get_atomic_mass("Og"), get_atomic_mass(118))
+      call check(error, get_atomic_mass("D"), 2.01410177784_wp * datoau)
       if (allocated(error)) return
+      call check(error, get_atomic_mass("T"), 3.01604928140_wp * datoau)
       call check(error, get_atomic_mass("X"), get_atomic_mass(-1))
       if (allocated(error)) return
       call check(error, get_atomic_mass(-1), 0.0_wp)
@@ -287,7 +287,7 @@ contains
 
       real(wp), parameter :: ref(6) = [ &
          & 10.81_wp, 30.973761998_wp, 1.0080_wp, 35.45_wp, 14.007_wp, 28.085_wp] &
-         & / electron_mass_in_u
+         & * datoau
 
       call get_structure(mol, "mindless05")
 

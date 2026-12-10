@@ -27,26 +27,28 @@
 !>   abridged standard atomic weight 2024 [1, 4], which replaces the former
 !>   conventional atomic weights [1].
 !> - The 34 elements without a standard atomic weight (Tc, Pm, Po-Ac, Np-Og)
-!>   use the atomic mass of their longest-lived isotope, taken to the full
-!>   precision given in the AME2020 electronic data file [5].
-!>   The isotope is the one with the longest half-life among the most stable
-!>   known isotopes of radioactive elements compiled by CIAAW [6] from
-!>   NUBASE2020 [7]. The isotope and its NUBASE2020 half-life are noted
-!>   next to each value. Masses marked "mass est." are estimated from
-!>   systematics (marked with # in [5]) rather than measured.
+!>   use the atomic mass of their longest-lived isotope from the AME2026
+!>   atomic mass evaluation [5], as distributed by CIAAW [6].
+!>   The isotope is the one with the longest recommended half-life among the
+!>   most stable known isotopes of radioactive elements compiled by CIAAW [7]
+!>   from NUBASE2026 [8]. The isotope and its NUBASE2026 half-life are noted
+!>   next to each value. The masses of Lr-Og carry uncertainties of
+!>   0.2 to 0.7 mDa [5].
+!> - Deuterium (D) and tritium (T) use the atomic masses of 2H and 3H from
+!>   AME2026 [5, 6] when the mass is requested by symbol. If H is requested 
+!>   not the 1H value of 1.00782503191 [6] is used, but the abridged value.
 !>
 !> Cases where the choice of the longest-lived isotope is not unambiguous:
 !>
 !> - Tc: 97Tc (4.21(16) Ma) and 98Tc (4.2(3) Ma) are equally stable within
-!>   their uncertainties [6]; 97Tc has the longer recommended half-life and
-!>   is the isotope given in the IUPAC Periodic Table [8].
-!> - Mt: 277Mt (9(6) s) and 278Mt (6(3) s) are indistinguishable [6];
-!>   277Mt has the longer recommended half-life and is given in [8].
-!> - Lr: CIAAW [6] lists 262Lr (approx. 4 h) and 266Lr (22(14) h); the
-!>   longer-lived 266Lr is used, while [8] and Table 2 of [1] give 262Lr.
-!> - Ds: NUBASE2020 [7] lists 282Ds with 4.2(3.3) min, which is not included
-!>   in the CIAAW compilation [6] or [8]; 281Ds (14(3) s) is used.
-!> - Nuclear isomers (e.g. 277mHs, 293mLv in [7]) are not considered.
+!>   their uncertainties [7]; 97Tc has the longer recommended half-life.
+!> - Mt: 276Mt (7(3) s) and 278Mt (6(3) s) are indistinguishable [7];
+!>   276Mt has the longer recommended half-life.
+!> - Cn: 286Cn (72(57) s) has the longest recommended half-life, but overlaps
+!>   within its uncertainty with 285Cn (43(7) s) and 287Cn (41(23) s) [7].
+!> - Lr: CIAAW [7] lists 262Lr (212(18) min), 264Lr (5.4(1.8) h) and
+!>   266Lr (22(14) h); the longest-lived 266Lr is used.
+!> - Nuclear isomers are not considered.
 !>
 !> Masses are returned in atomic units (electron masses) using the CODATA
 !> 2018 electron mass in u.
@@ -63,23 +65,20 @@
 !>     Chem. Int. 47, 20 (2025), DOI: 10.1515/ci-2025-0105
 !> [4] CIAAW, Abridged Standard Atomic Weights 2024,
 !>     https://www.ciaaw.org/abridged-atomic-weights.htm
-!> [5] AME2020 atomic mass table, electronic file mass_1.mas20.txt
-!>     (column "ATOMIC MASS" in micro-u), Atomic Mass Data Center,
-!>     https://www-nds.iaea.org/amdc/ame2020/mass_1.mas20.txt;
-!>     this file contains the unrounded version of the values published in
-!>     M. Wang, W. J. Huang, F. G. Kondev, G. Audi, S. Naimi,
-!>     The AME 2020 atomic mass evaluation (II). Tables, graphs and references,
-!>     Chin. Phys. C 45, 030003 (2021), DOI: 10.1088/1674-1137/abddaf
-!> [6] CIAAW, Radioactive Elements (last updated 29 Mar 2022),
+!> [5] W. J. Huang, R. Chakma, M. Wang, F. G. Kondev, S. Naimi,
+!>     The AME2026 atomic mass evaluation (II). Tables, graphs, and references,
+!>     Chin. Phys. C 50, 120003 (2026), DOI: 10.1088/1674-1137/aebceb
+!> [6] CIAAW, AMDC-recommended nuclide masses (compiled 2 Dec 2026),
+!>     https://www.ciaaw.org/atomic-masses.htm,
+!>     data file https://ciaaw.org/data/IUPAC-atomic-masses.csv
+!> [7] CIAAW, Radioactive Elements (last updated 2 Dec 2026),
 !>     https://www.ciaaw.org/radioactive-elements.htm
-!> [7] F. G. Kondev, M. Wang, W. J. Huang, S. Naimi, G. Audi,
-!>     The NUBASE2020 evaluation of nuclear physics properties,
-!>     Chin. Phys. C 45, 030001 (2021), DOI: 10.1088/1674-1137/abddae
-!> [8] IUPAC Periodic Table of the Elements, version dated 4 May 2022,
-!>     https://iupac.org/what-we-do/periodic-table-of-elements/
+!> [8] F. G. Kondev, R. Chakma, W. J. Huang, M. Wang, S. Naimi,
+!>     The NUBASE2026 evaluation of fundamental nuclear physics properties,
+!>     Chin. Phys. C 50, 120001 (2026), DOI: 10.1088/1674-1137/aebced
 module mctc_data_mass
    use mctc_env, only : wp
-   use mctc_io_codata2018, only : electron_mass_in_u
+   use mctc_io_convert, only : datoau
    use mctc_io_symbols, only : to_number
    implicit none
    private
@@ -96,8 +95,11 @@ module mctc_data_mass
 
    integer, parameter :: max_elem = 118
 
-   !> Conversion from Dalton to atomic units (electron mass)
-   real(wp), parameter :: datoau = 1.0_wp / electron_mass_in_u
+   !> Atomic mass of deuterium (2H) in atomic units, converted from Dalton
+   real(wp), parameter :: deuterium_mass = datoau * 2.01410177784_wp
+
+   !> Atomic mass of tritium (3H) in atomic units, converted from Dalton
+   real(wp), parameter :: tritium_mass = datoau * 3.01604928140_wp
 
    !> Atomic masses in atomic units, converted from Dalton
    real(wp), parameter :: atomic_masses(max_elem) = datoau * [ &
@@ -143,7 +145,7 @@ module mctc_data_mass
       & 91.222_wp,          & ! Zr
       & 92.90637_wp,        & ! Nb
       & 95.95_wp,           & ! Mo
-      & 96.906360720_wp,    & ! Tc 97Tc, t1/2 = 4.21(16) Ma
+      & 96.906365561_wp,    & ! Tc 97Tc, t1/2 = 4.21(16) Ma
       & 101.07_wp,          & ! Ru
       & 102.90549_wp,       & ! Rh
       & 106.42_wp,          & ! Pd
@@ -161,7 +163,7 @@ module mctc_data_mass
       & 140.116_wp,         & ! Ce
       & 140.90766_wp,       & ! Pr
       & 144.242_wp,         & ! Nd
-      & 144.912755748_wp,   & ! Pm 145Pm, t1/2 = 17.7(4) a
+      & 144.912753985_wp,   & ! Pm 145Pm, t1/2 = 17.7(4) a
       & 150.36_wp,          & ! Sm
       & 151.964_wp,         & ! Eu
       & 157.249_wp,         & ! Gd
@@ -184,47 +186,52 @@ module mctc_data_mass
       & 204.38_wp,          & ! Tl interval [204.382, 204.385]
       & 207.2_wp,           & ! Pb interval [206.14, 207.94]
       & 208.98040_wp,       & ! Bi
-      & 208.982430361_wp,   & ! Po 209Po, t1/2 = 124(3) a
-      & 209.987147423_wp,   & ! At 210At, t1/2 = 8.1(4) h
-      & 222.017576017_wp,   & ! Rn 222Rn, t1/2 = 3.8215(2) d
-      & 223.019734241_wp,   & ! Fr 223Fr, t1/2 = 22.00(7) min
-      & 226.025408186_wp,   & ! Ra 226Ra, t1/2 = 1600(7) a
-      & 227.027750594_wp,   & ! Ac 227Ac, t1/2 = 21.772(3) a
+      & 208.982428856_wp,   & ! Po 209Po, t1/2 = 124(3) a
+      & 209.987145921_wp,   & ! At 210At, t1/2 = 8.1(4) h
+      & 222.017574681_wp,   & ! Rn 222Rn, t1/2 = 3.8215(2) d
+      & 223.019734000_wp,   & ! Fr 223Fr, t1/2 = 22.00(7) min
+      & 226.025406849_wp,   & ! Ra 226Ra, t1/2 = 1600(7) a
+      & 227.027750353_wp,   & ! Ac 227Ac, t1/2 = 21.772(3) a
       & 232.0377_wp,        & ! Th
       & 231.03588_wp,       & ! Pa
       & 238.02891_wp,       & ! U
-      & 237.048171640_wp,   & ! Np 237Np, t1/2 = 2144(7) ka
-      & 244.064204401_wp,   & ! Pu 244Pu, t1/2 = 81.3(3) Ma
-      & 243.061379889_wp,   & ! Am 243Am, t1/2 = 7.350(9) ka
-      & 247.070352678_wp,   & ! Cm 247Cm, t1/2 = 15.6(5) Ma
-      & 247.070305889_wp,   & ! Bk 247Bk, t1/2 = 1.38(25) ka
-      & 251.079587171_wp,   & ! Cf 251Cf, t1/2 = 898(44) a
-      & 252.082979173_wp,   & ! Es 252Es, t1/2 = 471.7(1.9) d
-      & 257.095105419_wp,   & ! Fm 257Fm, t1/2 = 100.5(2) d
-      & 258.098433634_wp,   & ! Md 258Md, t1/2 = 51.6(3) d
-      & 259.100998364_wp,   & ! No 259No, t1/2 = 58(5) min
-      & 266.119874_wp,      & ! Lr 266Lr, t1/2 = 22(14) h, mass est.
-      & 267.121787_wp,      & ! Rf 267Rf, t1/2 = 2.5(1.5) h, mass est.
-      & 268.125669_wp,      & ! Db 268Db, t1/2 = 29(3) h, mass est.
-      & 269.128495_wp,      & ! Sg 269Sg, t1/2 = 5(2) min, mass est.
-      & 270.133366_wp,      & ! Bh 270Bh, t1/2 = 3.8(3.0) min, mass est.
-      & 269.133649_wp,      & ! Hs 269Hs, t1/2 = 15(7) s, mass est.
-      & 277.153525_wp,      & ! Mt 277Mt, t1/2 = 9(6) s, mass est.
-      & 281.164545_wp,      & ! Ds 281Ds, t1/2 = 14(3) s, mass est.
-      & 282.169343_wp,      & ! Rg 282Rg, t1/2 = 130(50) s, mass est.
-      & 285.177227_wp,      & ! Cn 285Cn, t1/2 = 30(8) s, mass est.
-      & 286.182456_wp,      & ! Nh 286Nh, t1/2 = 12(5) s, mass est.
-      & 290.191875_wp,      & ! Fl 290Fl, t1/2 = 80(60) s, mass est.
-      & 290.196235_wp,      & ! Mc 290Mc, t1/2 = 840(360) ms, mass est.
-      & 293.204583_wp,      & ! Lv 293Lv, t1/2 = 70(30) ms, mass est.
-      & 294.210840_wp,      & ! Ts 294Ts, t1/2 = 70(30) ms, mass est.
-      & 294.213979_wp       & ! Og 294Og, t1/2 = 0.7(3) ms, mass est.
+      & 237.048170413_wp,   & ! Np 237Np, t1/2 = 2144(7) ka
+      & 244.064191959_wp,   & ! Pu 244Pu, t1/2 = 81.3(3) Ma
+      & 243.061381480_wp,   & ! Am 243Am, t1/2 = 7.352(9) ka
+      & 247.070348878_wp,   & ! Cm 247Cm, t1/2 = 15.6(5) Ma
+      & 247.070307480_wp,   & ! Bk 247Bk, t1/2 = 1.38(25) ka
+      & 251.079583372_wp,   & ! Cf 251Cf, t1/2 = 898(44) a
+      & 252.082923780_wp,   & ! Es 252Es, t1/2 = 471.7(1.9) d
+      & 257.095092876_wp,   & ! Fm 257Fm, t1/2 = 100.5(2) d
+      & 258.098434320_wp,   & ! Md 258Md, t1/2 = 51.50(29) d
+      & 259.100994566_wp,   & ! No 259No, t1/2 = 58(5) min
+      & 266.119874_wp,      & ! Lr 266Lr, t1/2 = 22(14) h
+      & 267.121783_wp,      & ! Rf 267Rf, t1/2 = 55(18) min
+      & 268.125774_wp,      & ! Db 268Db, t1/2 = 17(5) h
+      & 269.128453_wp,      & ! Sg 269Sg, t1/2 = 16(4) min
+      & 270.133432_wp,      & ! Bh 270Bh, t1/2 = 5(3) min
+      & 271.137063_wp,      & ! Hs 271Hs, t1/2 = 70(40) s
+      & 276.151870_wp,      & ! Mt 276Mt, t1/2 = 7(3) s
+      & 282.166111_wp,      & ! Ds 282Ds, t1/2 = 2.2(1.7) min
+      & 282.169708_wp,      & ! Rg 282Rg, t1/2 = 130(50) s
+      & 286.178677_wp,      & ! Cn 286Cn, t1/2 = 72(57) s
+      & 286.182821_wp,      & ! Nh 286Nh, t1/2 = 12(5) s
+      & 291.194762_wp,      & ! Fl 291Fl, t1/2 = 4.8(2.6) s
+      & 286.190124_wp,      & ! Mc 286Mc, t1/2 = 80(60) s
+      & 293.204529_wp,      & ! Lv 293Lv, t1/2 = 70(30) ms
+      & 294.211205_wp,      & ! Ts 294Ts, t1/2 = 70(30) ms
+      & 295.216107_wp       & ! Og 295Og, t1/2 = 680(540) ms
       & ]
 
 contains
 
 
 !> Get atomic mass for species with a given symbol
+!>
+!> Deuterium (D) and tritium (T) return the atomic masses of 2H and 3H,
+!> while the atomic number of both maps to hydrogen. For these species the
+!> mass obtained from the symbol therefore differs from the one obtained
+!> from the atomic number.
 elemental function get_atomic_mass_symbol(symbol) result(mass)
 
    !> Element symbol
@@ -233,7 +240,20 @@ elemental function get_atomic_mass_symbol(symbol) result(mass)
    !> Atomic mass in atomic units
    real(wp) :: mass
 
-   mass = get_atomic_mass(to_number(symbol))
+   character(len=1) :: first
+   integer :: number
+
+   number = to_number(symbol)
+   mass = get_atomic_mass(number)
+   if (number /= 1) return
+
+   first = adjustl(symbol)
+   select case(first)
+   case("D", "d")
+      mass = deuterium_mass
+   case("T", "t")
+      mass = tritium_mass
+   end select
 
 end function get_atomic_mass_symbol
 

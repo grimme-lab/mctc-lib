@@ -15,6 +15,7 @@
 !> Conversion factors
 module mctc_io_convert
    use mctc_env_accuracy, only : wp
+   use mctc_io_codata2018, only : electron_mass_in_u
    use mctc_io_constants, only : pi, codata
    implicit none
    private
@@ -87,6 +88,12 @@ module mctc_io_convert
 
    !> kg to molecular mass per mole (g/mol)
    real(wp), public, parameter :: kgtogmol = 1.0_wp/gmoltokg
+
+   !> Conversion from electron mass (a.u.) to dalton (unified atomic mass unit)
+   real(wp), public, parameter :: autoda = electron_mass_in_u
+
+   !> Conversion from dalton (unified atomic mass unit) to electron mass (a.u.)
+   real(wp), public, parameter :: datoau = 1.0_wp/autoda
 
    !> Coulomb to atomic charge units
    real(wp), public, parameter :: autoc = codata%e
