@@ -253,6 +253,8 @@ elemental function get_atomic_mass_symbol(symbol) result(mass)
       mass = deuterium_mass
    case("T", "t")
       mass = tritium_mass
+   case default
+      continue
    end select
 
 end function get_atomic_mass_symbol
