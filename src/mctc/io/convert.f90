@@ -93,6 +93,9 @@ module mctc_io_convert
    real(wp), public, parameter :: autoda = electron_mass_in_u
 
    !> Conversion from dalton (unified atomic mass unit) to electron mass (a.u.)
+   !>
+   !> Differs from gmoltoau by about 3.5e-10 (relative), since the molar mass
+   !> constant is not exactly 1 g/mol (CODATA 2018: 0.99999999965 g/mol).
    real(wp), public, parameter :: datoau = 1.0_wp/autoda
 
    !> Coulomb to atomic charge units

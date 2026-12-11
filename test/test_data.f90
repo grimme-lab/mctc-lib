@@ -264,10 +264,10 @@ contains
 
       call check(error, get_atomic_mass("C"), get_atomic_mass(6))
       if (allocated(error)) return
+      call check(error, get_atomic_mass("D"), 2.01410177784_wp * datoau, thr=thr, rel=.true.)
       if (allocated(error)) return
-      call check(error, get_atomic_mass("D"), 2.01410177784_wp * datoau)
+      call check(error, get_atomic_mass("T"), 3.01604928140_wp * datoau, thr=thr, rel=.true.)
       if (allocated(error)) return
-      call check(error, get_atomic_mass("T"), 3.01604928140_wp * datoau)
       call check(error, get_atomic_mass("X"), get_atomic_mass(-1))
       if (allocated(error)) return
       call check(error, get_atomic_mass(-1), 0.0_wp)

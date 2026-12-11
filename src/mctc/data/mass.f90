@@ -35,8 +35,9 @@
 !>   next to each value. The masses of Lr-Og carry uncertainties of
 !>   0.2 to 0.7 mDa [5].
 !> - Deuterium (D) and tritium (T) use the atomic masses of 2H and 3H from
-!>   AME2026 [5, 6] when the mass is requested by symbol. If H is requested 
-!>   not the 1H value of 1.00782503191 [6] is used, but the abridged value.
+!>   AME2026 [5, 6] when the mass is requested by symbol. Requesting H
+!>   returns the abridged standard atomic weight, not the 1H atomic mass of
+!>   1.00782503191 [6].
 !>
 !> Cases where the choice of the longest-lived isotope is not unambiguous:
 !>
@@ -240,21 +241,13 @@ elemental function get_atomic_mass_symbol(symbol) result(mass)
    !> Atomic mass in atomic units
    real(wp) :: mass
 
-   character(len=1) :: first
-   integer :: number
-
-   number = to_number(symbol)
-   mass = get_atomic_mass(number)
-   if (number /= 1) return
-
-   first = adjustl(symbol)
-   select case(first)
+   select case(adjustl(symbol))
    case("D", "d")
       mass = deuterium_mass
    case("T", "t")
       mass = tritium_mass
    case default
-      continue
+      mass = get_atomic_mass(to_number(symbol))
    end select
 
 end function get_atomic_mass_symbol
