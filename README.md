@@ -343,6 +343,8 @@ radius = get_covalent_rad(6)
 ! get_vdw_rad(num)      - van der Waals radii in Bohr
 ! get_atomic_rad(num)   - Atomic radii in Bohr
 ! get_pauling_en(num)   - Pauling electronegativities
+! get_atomic_mass(num)  - Atomic masses in atomic units (electron masses), not g/mol;
+!                         by symbol, D and T return the 2H and 3H masses
 ```
 
 
