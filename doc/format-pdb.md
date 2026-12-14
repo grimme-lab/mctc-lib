@@ -18,6 +18,25 @@ title: Protein Data Bank (PDB) Format
 
 The Protein Data Bank (PDB) format is a standard for representing macromolecular structures.
 This implementation reads atomic coordinates from ATOM and HETATM records and bond connectivity from CONECT records.
+Alternative conformations are resolved per residue. The mean occupancy of the atoms carrying
+each alternative-location identifier is used to select one conformer, without favoring a
+conformer merely because it contains more atoms. If occupancies tie, the first identifier in
+the input is selected. Atoms with a blank alternative-location identifier are shared by all
+conformations and are retained.
+
+The reader groups atoms by chain, residue sequence number, insertion code, and segment
+identifier, even if the records are interleaved. Alternate residue identities can span
+both ATOM and HETATM records, as in residue B 111 of PDB entry 1YSL.
+
+Both reading and writing require finite occupancies between 0 and 1 inclusive.
+If a fractionally occupied atom name is repeated at one residue position, each copy
+must have a unique, nonblank alternate location identifier. A single partially occupied
+site can have a blank identifier.
+
+The reader stores each retained occupancy in `structure%pdb(:)%occupancy`. The writer
+emits all conformers supplied by the caller and uses their stored occupancies.
+Reading and rewriting a file therefore preserves only the selected conformer and
+the shared atoms. The default occupancy is 1.00.
 
 ### Supported Record Types
 
@@ -180,7 +199,6 @@ END
 The following features are currently not supported:
 
 - Multiple model/file PDB input (only first model is read)
-- Fractional site occupancy (all alternative locations are treated as full atoms)
 - Cell information (CRYST1 record) is not preserved; PDB input is always handled as molecular
 - Anisotropic displacement parameters (ANISOU records)
 

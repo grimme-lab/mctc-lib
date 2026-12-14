@@ -41,6 +41,8 @@ module mctc_io_structure_info
       character(len=1) :: chains = " "
       character(len=1) :: code = " "
       character(len=4) :: segid = " "
+      !> Fraction of structures containing this atom site
+      real(wp) :: occupancy = 1.0_wp
    end type pdb_data
 
 

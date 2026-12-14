@@ -12,16 +12,17 @@
 ! See the License for the specific language governing permissions and
 ! limitations under the License.
 
+!> Read Protein Data Bank coordinate records
 module mctc_io_read_pdb
    use mctc_env_accuracy, only : wp
    use mctc_env_error, only : error_type
    use mctc_io_convert, only : aatoau
+   use mctc_io_pdb, only : check_alternate_locations, valid_occupancy
    use mctc_io_resize, only : resize
    use mctc_io_structure, only : structure_type, new
    use mctc_io_structure_info, only : pdb_data, resize
    use mctc_io_symbols, only : to_number, symbol_length
-   use mctc_io_utils, only : next_line, token_type, next_token, io_error, filename, &
-      read_token, to_string
+   use mctc_io_utils, only : next_line, token_type, io_error, filename, read_token
    implicit none
    private
 
@@ -31,6 +32,7 @@ module mctc_io_read_pdb
 contains
 
 
+!> Read the first model and keep one alternate location per residue.
 subroutine read_pdb(self, unit, error)
 
    !> Instance of the molecular structure data
@@ -44,9 +46,11 @@ subroutine read_pdb(self, unit, error)
 
    integer, parameter :: p_initial_size = 1000 ! this is going to be a protein
 
-   integer :: iatom, jatom, iresidue, try, stat, atom_type, pos, lnum
+   integer :: iatom, jatom, try, stat, atom_type, pos, lnum, nat
+   integer, allocatable :: map(:)
    real(wp) :: occ, temp, coords(3)
    real(wp), allocatable :: xyz(:,:)
+   logical, allocatable :: keep(:)
    type(token_type) :: token
    character(len=4) :: a_charge
    character(len=:), allocatable :: line
@@ -58,7 +62,7 @@ subroutine read_pdb(self, unit, error)
    allocate(pdb(p_initial_size), source=pdb_data())
 
    iatom = 0
-   iresidue = 0
+   lnum = 0
 
    stat = 0
    do while(stat == 0)
@@ -79,7 +83,7 @@ subroutine read_pdb(self, unit, error)
             pdb(iatom)%residue = line(18:20)
             pdb(iatom)%chains = line(22:22)
             pdb(iatom)%code = line(27:27)
-            pdb(iatom)%segid = line(72:74)
+            pdb(iatom)%segid = line(73:76)
             sym(iatom) = line(77:78)
          else
             token = token_type(len(line)+1, len(line)+1)
@@ -124,7 +128,7 @@ subroutine read_pdb(self, unit, error)
          end if
          if (stat == 0) then
             ! f6: 61-66
-            token = token_type(60, 66)
+            token = token_type(61, 66)
             call read_token(line, token, temp, stat)
          end if
          if (stat /= 0) then
@@ -132,6 +136,13 @@ subroutine read_pdb(self, unit, error)
                & line, token, filename(unit), lnum, "unexpected value")
             return
          end if
+         if (.not.valid_occupancy(occ)) then
+            call io_error(error, "Invalid occupancy in record", &
+               & line, token_type(55, 60), filename(unit), lnum, &
+               & "expected value in [0.0, 1.0]")
+            return
+         end if
+         pdb(iatom)%occupancy = occ
 
          xyz(:,iatom) = coords * aatoau
          atom_type = to_number(sym(iatom))
@@ -156,9 +167,22 @@ subroutine read_pdb(self, unit, error)
       end if
    end do
 
-   call new(self, sym(:iatom), xyz(:, :iatom))
-   self%pdb = pdb(:iatom)
-   self%charge = sum(pdb(:iatom)%charge)
+   allocate(keep(iatom))
+   call check_alternate_locations(pdb(:iatom), error, keep)
+   if (allocated(error)) return
+
+   nat = count(keep)
+   allocate(map(nat))
+   jatom = 0
+   do iatom = 1, size(keep)
+      if (.not.keep(iatom)) cycle
+      jatom = jatom + 1
+      map(jatom) = iatom
+   end do
+
+   call new(self, sym(map), xyz(:, map))
+   self%pdb = pdb(map)
+   self%charge = sum(pdb(map)%charge)
 
 end subroutine read_pdb
 
