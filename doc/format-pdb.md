@@ -24,12 +24,19 @@ conformer merely because it contains more atoms. If occupancies tie, the first i
 the input is selected. Atoms with a blank alternative-location identifier are shared by all
 conformations and are retained.
 
-Alternate residue identities at the same chain, sequence number, and insertion code are treated
-as conformers of one residue. If a fractionally occupied atom name is repeated at one residue
-position, every copy must have a unique, nonblank alternative-location identifier, as required
-by the PDB format. A fractional occupancy without a repeated atom site is valid and is retained.
+The reader groups atoms by chain, residue sequence number, insertion code, and segment
+identifier, even if the records are interleaved. Alternate residue identities can span
+both ATOM and HETATM records, as in residue B 111 of PDB entry 1YSL.
 
-Occupancies are preserved in the PDB atom annotations and used when writing PDB output.
+Both reading and writing require finite occupancies between 0 and 1 inclusive.
+If a fractionally occupied atom name is repeated at one residue position, each copy
+must have a unique, nonblank alternate location identifier. A single partially occupied
+site can have a blank identifier.
+
+The reader stores each retained occupancy in `structure%pdb(:)%occupancy`. The writer
+emits all conformers supplied by the caller and uses their stored occupancies.
+Reading and rewriting a file therefore preserves only the selected conformer and
+the shared atoms. The default occupancy is 1.00.
 
 ### Supported Record Types
 

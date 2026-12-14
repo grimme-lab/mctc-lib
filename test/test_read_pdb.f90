@@ -45,6 +45,9 @@ subroutine collect_read_pdb(testsuite)
       & new_unittest("valid9-pdb", test_valid9_pdb), &
       & new_unittest("valid10-pdb", test_valid10_pdb), &
       & new_unittest("valid11-pdb", test_valid11_pdb), &
+      & new_unittest("mixed-records-1ysl", test_mixed_records), &
+      & new_unittest("interleaved-residues", test_interleaved_residues), &
+      & new_unittest("distinct-segments", test_distinct_segments), &
       & new_unittest("invalid1-pdb", test_invalid1_pdb, should_fail=.true.), &
       & new_unittest("invalid2-pdb", test_invalid2_pdb, should_fail=.true.), &
       & new_unittest("invalid3-pdb", test_invalid3_pdb, should_fail=.true.), &
@@ -53,7 +56,7 @@ subroutine collect_read_pdb(testsuite)
       & new_unittest("invalid6-pdb", test_invalid6_pdb, should_fail=.true.), &
       & new_unittest("invalid7-pdb", test_invalid7_pdb, should_fail=.true.), &
       & new_unittest("invalid8-pdb", test_invalid8_pdb, should_fail=.true.), &
-      & new_unittest("invalid9-pdb", test_invalid9_pdb, should_fail=.true.) &
+      & new_unittest("invalid9-pdb", test_invalid9_pdb) &
       & ]
 
 end subroutine collect_read_pdb
@@ -359,8 +362,8 @@ subroutine test_valid5_pdb(error)
    type(structure_type) :: struc
    integer :: unit
 
-   open(status='scratch', newunit=unit)
-   write(unit, '(a)') &
+   open(status="scratch", newunit=unit)
+   write(unit, "(a)") &
       "ATOM      1  N   SER A   1       0.000   0.000   0.000  1.00 10.00           N", &
       "ATOM      2  CA ASER A   1       1.000   0.000   0.000  0.60 10.00           C", &
       "ATOM      3  CA BSER A   1       2.000   0.000   0.000  0.40 10.00           C", &
@@ -390,8 +393,8 @@ subroutine test_valid6_pdb(error)
    type(structure_type) :: struc
    integer :: unit
 
-   open(status='scratch', newunit=unit)
-   write(unit, '(a)') &
+   open(status="scratch", newunit=unit)
+   write(unit, "(a)") &
       "ATOM      1  N   SER A   1       0.000   0.000   0.000  1.00 10.00           N", &
       "ATOM      2  CA ASER A   1       1.000   0.000   0.000  0.50 10.00           C", &
       "ATOM      3  CA BSER A   1       2.000   0.000   0.000  0.50 10.00           C", &
@@ -421,8 +424,8 @@ subroutine test_valid7_pdb(error)
    type(structure_type) :: struc
    integer :: unit
 
-   open(status='scratch', newunit=unit)
-   write(unit, '(a)') &
+   open(status="scratch", newunit=unit)
+   write(unit, "(a)") &
       "ATOM      1  N   SER A   1       0.000   0.000   0.000  1.00 10.00           N", &
       "ATOM      2  CA ASER A   1       1.000   0.000   0.000  0.25 10.00           C", &
       "ATOM      3  CA BSER A   1       2.000   0.000   0.000  0.25 10.00           C", &
@@ -454,8 +457,8 @@ subroutine test_valid8_pdb(error)
    type(structure_type) :: struc
    integer :: unit
 
-   open(status='scratch', newunit=unit)
-   write(unit, '(a)') &
+   open(status="scratch", newunit=unit)
+   write(unit, "(a)") &
       "ATOM      1  N   SER A   1       0.000   0.000   0.000  1.00 10.00           N", &
       "ATOM      2  CA ASER A   1       1.000   0.000   0.000  0.40 10.00           C", &
       "ATOM      3  CA BSER A   1       2.000   0.000   0.000  0.60 10.00           C", &
@@ -485,8 +488,8 @@ subroutine test_valid9_pdb(error)
    type(structure_type) :: struc
    integer :: unit
 
-   open(status='scratch', newunit=unit)
-   write(unit, '(a)') &
+   open(status="scratch", newunit=unit)
+   write(unit, "(a)") &
       "ATOM      1  N   SER A   1       0.000   0.000   0.000  1.00 10.00           N", &
       "ATOM      2  CA ASER A   1       1.000   0.000   0.000  0.50 10.00           C", &
       "ATOM      3  CA BSER A   1       2.000   0.000   0.000  0.50 10.00           C", &
@@ -521,8 +524,8 @@ subroutine test_valid10_pdb(error)
    integer :: unit
 
    ! Atomic coordinates are taken from the GLU 4 alternate conformations in 1A6M.
-   open(status='scratch', newunit=unit)
-   write(unit, '(a)') &
+   open(status="scratch", newunit=unit)
+   write(unit, "(a)") &
       "ATOM     26  CB AGLU A   4      -0.240  13.427  24.764  0.57 12.43           C  ", &
       "ATOM     27  CB BGLU A   4      -0.348  13.314  24.713  0.43 12.28           C  ", &
       "ATOM     28  CG AGLU A   4      -0.998  14.701  25.049  0.57 13.70           C  ", &
@@ -561,8 +564,8 @@ subroutine test_valid11_pdb(error)
    integer :: unit
 
    ! Residue 10 in 1EN2 contains alternate SER and GLY identities.
-   open(status='scratch', newunit=unit)
-   write(unit, '(a)') &
+   open(status="scratch", newunit=unit)
+   write(unit, "(a)") &
       "ATOM     57  N  ASER A  10      -6.973   7.149  19.576  0.33 23.87           N  ", &
       "ATOM     58  CA ASER A  10      -6.498   5.882  20.072  0.33 23.51           C  ", &
       "ATOM     59  C  ASER A  10      -5.157   5.939  20.783  0.33 20.73           C  ", &
@@ -590,6 +593,110 @@ subroutine test_valid11_pdb(error)
    if (allocated(error)) return
 
 end subroutine test_valid11_pdb
+
+
+!> Residue B 111 in 1YSL has both a modified and a standard amino acid.
+subroutine test_mixed_records(error)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(structure_type) :: struc
+   integer :: unit
+
+   open(status="scratch", newunit=unit)
+   write(unit, "(a)") &
+      "ATOM   3907  N  ACYS B 111      24.996  36.697  16.246  0.50 13.39           N", &
+      "ATOM   3908  CA ACYS B 111      25.522  35.913  15.123  0.50 16.53           C", &
+      "ATOM   3909  C  ACYS B 111      26.790  35.104  15.498  0.50 15.20           C", &
+      "ATOM   3910  O  ACYS B 111      27.342  34.391  14.660  0.50 16.26           O", &
+      "ATOM   3911  CB ACYS B 111      25.840  36.879  13.947  0.50 20.05           C", &
+      "ATOM   3912  SG ACYS B 111      24.645  38.257  14.039  0.50 29.86           S", &
+      "HETATM 3913  N  BCSD B 111      25.006  36.731  16.222  0.50 18.83           N", &
+      "HETATM 3914  CA BCSD B 111      25.536  35.903  15.152  0.50 19.90           C", &
+      "HETATM 3915  CB BCSD B 111      25.931  36.658  13.876  0.50 21.09           C", &
+      "HETATM 3916  SG BCSD B 111      25.414  38.295  13.671  0.50 26.29           S", &
+      "HETATM 3917  C  BCSD B 111      26.713  35.054  15.562  0.50 19.23           C", &
+      "HETATM 3918  O  BCSD B 111      27.472  34.533  14.697  0.50 20.10           O", &
+      "HETATM 3919  OD1BCSD B 111      23.793  38.008  13.181  0.50 30.17           O", &
+      "HETATM 3920  OD2BCSD B 111      25.111  39.102  15.048  0.50 26.06           O", &
+      "END"
+   rewind(unit)
+   call read_pdb(struc, unit, error)
+   close(unit)
+   if (allocated(error)) return
+
+   call check(error, struc%nat, 6, "Expected only the first 1YSL conformer")
+   if (allocated(error)) return
+
+   call check(error, all(struc%pdb%residue == "CYS" .and. .not.struc%pdb%het), &
+      & "Mixed CSD and CYS at the same residue position")
+
+end subroutine test_mixed_records
+
+
+subroutine test_interleaved_residues(error)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(structure_type) :: struc
+   integer :: unit
+
+   ! Residues 1 and 10 share a hash slot for four records. Residue 1 selects
+   ! B, while residue 10 ties and must keep the first label, C.
+   open(status="scratch", newunit=unit)
+   write(unit, "(a)") &
+      "ATOM      1  CA ASER A   1       1.000   0.000   0.000  0.40 10.00           C", &
+      "ATOM      2  CA CSER A  10       2.000   0.000   0.000  0.50 10.00           C", &
+      "ATOM      3  CA BSER A   1       3.000   0.000   0.000  0.60 10.00           C", &
+      "ATOM      4  CA ASER A  10       4.000   0.000   0.000  0.50 10.00           C", &
+      "END"
+   rewind(unit)
+   call read_pdb(struc, unit, error)
+   close(unit)
+   if (allocated(error)) return
+
+   call check(error, struc%nat, 2, "Expected one atom per residue")
+   if (allocated(error)) return
+
+   call check(error, all(struc%pdb%loc == ["C", "B"]), &
+      & "Incorrect conformers or atom order")
+
+end subroutine test_interleaved_residues
+
+
+subroutine test_distinct_segments(error)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(structure_type) :: struc
+   integer :: unit
+
+   open(status="scratch", newunit=unit)
+   write(unit, "(a)") &
+      "ATOM      1  CA ASER A   1       1.000   0.000   0.000  0.40 10.00      SEG1 C", &
+      "ATOM      2  CA BSER A   1       2.000   0.000   0.000  0.60 10.00      SEG1 C", &
+      "ATOM      3  CA ASER A   1       3.000   0.000   0.000  0.90 10.00      SEG2 C", &
+      "ATOM      4  CA BSER A   1       4.000   0.000   0.000  0.10 10.00      SEG2 C", &
+      "END"
+   rewind(unit)
+   call read_pdb(struc, unit, error)
+   close(unit)
+   if (allocated(error)) return
+
+   call check(error, struc%nat, 2, "Expected one atom per segment")
+   if (allocated(error)) return
+
+   call check(error, all(struc%pdb%segid == ["SEG1", "SEG2"]), &
+      & "Segment identifiers were truncated")
+   if (allocated(error)) return
+
+   call check(error, all(struc%pdb%loc == ["B", "A"]), &
+      & "Conformers from different segments were combined")
+
+end subroutine test_distinct_segments
 
 
 subroutine test_invalid1_pdb(error)
@@ -823,8 +930,8 @@ subroutine test_invalid4_pdb(error)
    type(structure_type) :: struc
    integer :: unit
 
-   open(status='scratch', newunit=unit)
-   write(unit, '(a)') &
+   open(status="scratch", newunit=unit)
+   write(unit, "(a)") &
       "ATOM      1  N   SER A   1       0.000   0.000   0.000  1.00 10.00           N", &
       "ATOM      2  CA  SER A   1       1.000   0.000   0.000  0.50 10.00           C", &
       "ATOM      3  CA  SER A   1       2.000   0.000   0.000  0.50 10.00           C", &
@@ -846,8 +953,8 @@ subroutine test_invalid5_pdb(error)
    type(structure_type) :: struc
    integer :: unit
 
-   open(status='scratch', newunit=unit)
-   write(unit, '(a)') &
+   open(status="scratch", newunit=unit)
+   write(unit, "(a)") &
       "ATOM      1  N   SER A   1       0.000   0.000   0.000 -0.10 10.00           N", &
       "END"
    rewind(unit)
@@ -867,8 +974,8 @@ subroutine test_invalid6_pdb(error)
    integer :: unit
 
    ! one alternative CA has blank alternative location, while the other uses B
-   open(status='scratch', newunit=unit)
-   write(unit, '(a)') &
+   open(status="scratch", newunit=unit)
+   write(unit, "(a)") &
       "ATOM      1  N   SER A   1       0.000   0.000   0.000  1.00 10.00           N", &
       "ATOM      2  CA  SER A   1       1.000   0.000   0.000  0.40 10.00           C", &
       "ATOM      3  CA BSER A   1       2.000   0.000   0.000  0.60 10.00           C", &
@@ -891,8 +998,8 @@ subroutine test_invalid7_pdb(error)
    integer :: unit
 
    ! both alternative CA positions use identifer A
-   open(status='scratch', newunit=unit)
-   write(unit, '(a)') &
+   open(status="scratch", newunit=unit)
+   write(unit, "(a)") &
       "ATOM      1  CA ASER A   1       1.000   0.000   0.000  0.50 10.00           C", &
       "ATOM      2  CA ASER A   1       2.000   0.000   0.000  0.50 10.00           C", &
       "END"
@@ -913,8 +1020,8 @@ subroutine test_invalid8_pdb(error)
    integer :: unit
 
    ! occupancy is greater than 1, which is unphysical
-   open(status='scratch', newunit=unit)
-   write(unit, '(a)') &
+   open(status="scratch", newunit=unit)
+   write(unit, "(a)") &
       "ATOM      1  N   SER A   1       0.000   0.000   0.000  1.10 10.00           N", &
       "END"
    rewind(unit)
@@ -931,17 +1038,24 @@ subroutine test_invalid9_pdb(error)
    type(error_type), allocatable, intent(out) :: error
 
    type(structure_type) :: struc
+   type(error_type), allocatable :: read_error
    integer :: unit
 
    ! occupancy is NaN
-   open(status='scratch', newunit=unit)
-   write(unit, '(a)') &
+   open(status="scratch", newunit=unit)
+   write(unit, "(a)") &
       "ATOM      1  N   SER A   1       0.000   0.000   0.000   NaN 10.00           N", &
       "END"
    rewind(unit)
 
-   call read_pdb(struc, unit, error)
+   call read_pdb(struc, unit, read_error)
    close(unit)
+
+   call check(error, allocated(read_error), "NaN occupancy was accepted")
+   if (allocated(error)) return
+
+   call check(error, index(read_error%message, "Invalid occupancy") > 0, &
+      & "Unexpected diagnostic for NaN occupancy", read_error%message)
 
 end subroutine test_invalid9_pdb
 

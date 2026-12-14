@@ -12,17 +12,17 @@
 ! See the License for the specific language governing permissions and
 ! limitations under the License.
 
+!> Read Protein Data Bank coordinate records
 module mctc_io_read_pdb
-   use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
    use mctc_env_accuracy, only : wp
-   use mctc_env_error, only : error_type, fatal_error
+   use mctc_env_error, only : error_type
    use mctc_io_convert, only : aatoau
+   use mctc_io_pdb, only : check_alternate_locations, valid_occupancy
    use mctc_io_resize, only : resize
    use mctc_io_structure, only : structure_type, new
    use mctc_io_structure_info, only : pdb_data, resize
    use mctc_io_symbols, only : to_number, symbol_length
-   use mctc_io_utils, only : next_line, token_type, io_error, filename, read_token, &
-      & to_string
+   use mctc_io_utils, only : next_line, token_type, io_error, filename, read_token
    implicit none
    private
 
@@ -32,6 +32,7 @@ module mctc_io_read_pdb
 contains
 
 
+!> Read the first model and keep one alternate location per residue.
 subroutine read_pdb(self, unit, error)
 
    !> Instance of the molecular structure data
@@ -61,6 +62,7 @@ subroutine read_pdb(self, unit, error)
    allocate(pdb(p_initial_size), source=pdb_data())
 
    iatom = 0
+   lnum = 0
 
    stat = 0
    do while(stat == 0)
@@ -81,7 +83,7 @@ subroutine read_pdb(self, unit, error)
             pdb(iatom)%residue = line(18:20)
             pdb(iatom)%chains = line(22:22)
             pdb(iatom)%code = line(27:27)
-            pdb(iatom)%segid = line(72:74)
+            pdb(iatom)%segid = line(73:76)
             sym(iatom) = line(77:78)
          else
             token = token_type(len(line)+1, len(line)+1)
@@ -126,7 +128,7 @@ subroutine read_pdb(self, unit, error)
          end if
          if (stat == 0) then
             ! f6: 61-66
-            token = token_type(60, 66)
+            token = token_type(61, 66)
             call read_token(line, token, temp, stat)
          end if
          if (stat /= 0) then
@@ -134,9 +136,10 @@ subroutine read_pdb(self, unit, error)
                & line, token, filename(unit), lnum, "unexpected value")
             return
          end if
-         if (.not.ieee_is_finite(occ) .or. occ < 0.0_wp .or. occ > 1.0_wp) then
+         if (.not.valid_occupancy(occ)) then
             call io_error(error, "Invalid occupancy in record", &
-               & line, token_type(55, 60), filename(unit), lnum, "expected value in [0.0, 1.0]")
+               & line, token_type(55, 60), filename(unit), lnum, &
+               & "expected value in [0.0, 1.0]")
             return
          end if
          pdb(iatom)%occupancy = occ
@@ -164,11 +167,9 @@ subroutine read_pdb(self, unit, error)
       end if
    end do
 
-   call validate_alternate_locations(pdb(:iatom), error)
+   allocate(keep(iatom))
+   call check_alternate_locations(pdb(:iatom), error, keep)
    if (allocated(error)) return
-
-   allocate(keep(iatom), source=.true.)
-   call select_alternate_locations(pdb(:iatom), keep)
 
    nat = count(keep)
    allocate(map(nat))
@@ -184,125 +185,6 @@ subroutine read_pdb(self, unit, error)
    self%charge = sum(pdb(map)%charge)
 
 end subroutine read_pdb
-
-
-subroutine validate_alternate_locations(pdb, error)
-
-   type(pdb_data), intent(in) :: pdb(:)
-   type(error_type), allocatable, intent(out) :: error
-
-   integer :: first, last, iatom, jatom
-
-   first = 1
-   do while(first <= size(pdb))
-      last = first
-      do while(last < size(pdb))
-         if (.not.is_same_residue(pdb(first), pdb(last + 1))) exit
-         last = last + 1
-      end do
-
-      do iatom = first, last
-         do jatom = iatom + 1, last
-            if (pdb(iatom)%name /= pdb(jatom)%name) cycle
-            if (pdb(iatom)%occupancy >= 1.0_wp .and. &
-               & pdb(jatom)%occupancy >= 1.0_wp) cycle
-
-            if (pdb(iatom)%loc == " " .or. pdb(jatom)%loc == " ") then
-               call fatal_error(error, "Repeated PDB atom '"// &
-                  & trim(adjustl(pdb(iatom)%name))//"' in residue "// &
-                  & to_string(pdb(iatom)%residue_number)// &
-                  & " requires alternate location identifiers")
-               return
-            end if
-
-            if (pdb(iatom)%loc == pdb(jatom)%loc) then
-               call fatal_error(error, "Repeated PDB atom '"// &
-                  & trim(adjustl(pdb(iatom)%name))//"' in residue "// &
-                  & to_string(pdb(iatom)%residue_number)// &
-                  & " has duplicate alternate location identifier '"// &
-                  & pdb(iatom)%loc//"'")
-               return
-            end if
-         end do
-      end do
-
-      first = last + 1
-   end do
-
-end subroutine validate_alternate_locations
-
-
-pure logical function is_same_residue(lhs, rhs)
-
-   type(pdb_data), intent(in) :: lhs
-   type(pdb_data), intent(in) :: rhs
-
-   ! The residue name is intentionally omitted because alternate residue identities
-   ! occupy the same sequence position, as in PDB entry 1EN2.
-   is_same_residue = lhs%chains == rhs%chains .and. &
-      & lhs%residue_number == rhs%residue_number .and. &
-      & lhs%code == rhs%code .and. &
-      & lhs%segid == rhs%segid .and. &
-      & (lhs%het .eqv. rhs%het)
-
-end function is_same_residue
-
-
-subroutine select_alternate_locations(pdb, keep)
-
-   type(pdb_data), intent(in) :: pdb(:)
-   logical, intent(out) :: keep(:)
-
-   integer :: first, last, iatom, jatom, nocc
-   real(wp) :: best_occupancy, occupancy
-   character(len=1) :: best_location
-
-   real(wp), parameter :: occupancy_threshold = sqrt(epsilon(1.0_wp))
-
-   keep = .true.
-   first = 1
-   do while(first <= size(pdb))
-      last = first
-      do while(last < size(pdb))
-         if (.not.is_same_residue(pdb(first), pdb(last + 1))) exit
-         last = last + 1
-      end do
-
-      best_location = " "
-      best_occupancy = -huge(1.0_wp)
-      do iatom = first, last
-         if (pdb(iatom)%loc == " ") cycle
-         if (any(pdb(first:iatom - 1)%loc == pdb(iatom)%loc)) cycle
-
-         ! Occupancies can vary between atoms in experimental structures. The mean
-         ! provides one score without favoring conformers containing more atoms.
-         occupancy = 0.0_wp
-         nocc = 0
-         do jatom = first, last
-            if (pdb(jatom)%loc /= pdb(iatom)%loc) cycle
-            occupancy = occupancy + pdb(jatom)%occupancy
-            nocc = nocc + 1
-         end do
-         occupancy = occupancy / real(nocc, wp)
-
-         if (occupancy > best_occupancy + occupancy_threshold) then
-            best_location = pdb(iatom)%loc
-            best_occupancy = occupancy
-         end if
-      end do
-
-      if (best_location /= " ") then
-         do iatom = first, last
-            if (pdb(iatom)%loc /= " " .and. pdb(iatom)%loc /= best_location) then
-               keep(iatom) = .false.
-            end if
-         end do
-      end if
-
-      first = last + 1
-   end do
-
-end subroutine select_alternate_locations
 
 
 end module mctc_io_read_pdb
