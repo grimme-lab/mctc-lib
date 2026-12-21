@@ -33,7 +33,7 @@ module mctc_wignerseitz
    !> Wigner-Seitz cell and its nearest image translations.
    !>
    !> Dense Wigner-Seitz construction (new_wignerseitz_cell) populates nimg, tridx,
-   !> and trans. CSR neighbor-list construction (mctc_csrlist_type) populates the
+   !> and trans. CSR neighborlist construction (mctc_csrlist_type) populates the
    !> compressed list arrays itr_list, nimg_list, and tridx_list.
    type :: wignerseitz_cell
       !> Maximum number of images per atom pair
@@ -42,11 +42,11 @@ module mctc_wignerseitz
       integer, allocatable :: nimg(:, :)
       !> Translation indices for each atom pair (nimg_max, nat, nat)
       integer, allocatable :: tridx(:, :, :)
-      !> Flattened atom-pair image offsets used by CSR neighbor lists
+      !> Flattened atom-pair image offsets used by CSR neighborlists
       integer(i8), allocatable :: itr_list(:)
-      !> Number of images per CSR neighbor-list pair
+      !> Number of images per CSR neighborlist pair
       integer, allocatable :: nimg_list(:)
-      !> Flattened translation indices used by CSR neighbor lists
+      !> Flattened translation indices used by CSR neighborlists
       integer, allocatable :: tridx_list(:)
       !> Lattice translation vectors (3, ntrans)
       real(wp), allocatable :: trans(:, :)

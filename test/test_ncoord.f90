@@ -2413,7 +2413,7 @@ contains
    end subroutine test_dcndL_anthracene_erf_dftd4
 
    !> ----------------------------------------------------
-   !> Tests for the CSR neighbour list based evaluation
+   !> Tests for the CSR neighborlist based evaluation
    !> ----------------------------------------------------
 
    subroutine test_cn_list_mb01_dexp(error)

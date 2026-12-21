@@ -464,6 +464,7 @@ subroutine make_temp_dir(tmpdir, error)
 
    do attempt = 1, 16
       candidate = get_name()
+      stat = 0
       call execute_command_line("mkdir " // candidate, exitstat=stat, cmdstat=cstat)
       if (cstat == 0 .and. stat == 0) then
          tmpdir = candidate
