@@ -572,7 +572,7 @@ subroutine test_periodic_gen(error, complete)
          jat = list%nlat(kat)
          do img = list%inltr(kat), list%inltr(kat + 1) - 1
             r2 = sum((mol%xyz(:, iat) - mol%xyz(:, jat) &
-               & - list%trans(:, list%nltr(img)))**2)
+               & - list%trans(:, list%tridx(img)))**2)
             mat(kat) = mat(kat) + exp(-0.1_wp * r2)
          end do
       end do

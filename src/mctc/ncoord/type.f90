@@ -313,7 +313,7 @@ contains
 
       cn(:) = 0.0_wp
       cutoff2 = self%cutoff**2
-      trlist = allocated(list%nltr)
+      trlist = allocated(list%tridx)
       half = .not. list%complete
 
       if (trlist) then
@@ -344,8 +344,11 @@ contains
             end if
 
             do img = imgst, imgfin
-               itr = int(img)
-               if (trlist) itr = list%nltr(img)
+               if (trlist) then
+                  itr = list%tridx(img)
+               else
+                  itr = int(img)
+               end if
                rij = mol%xyz(:, iat) - (mol%xyz(:, jat) + lattr(:, itr))
                r2 = sum(rij**2)
                if (r2 > cutoff2 .or. r2 < 1.0e-12_wp) cycle
@@ -497,7 +500,7 @@ contains
       dcndL(:, :, :) = 0.0_wp
       cutoff2 = self%cutoff**2
       half = .not. list%complete
-      trlist = allocated(list%nltr)
+      trlist = allocated(list%tridx)
 
       ! Periodic lists store the images of each pair, indexing the list translations
       if (trlist) then
@@ -533,8 +536,11 @@ contains
             end if
 
             do img = imgst, imgfin
-               itr = int(img)
-               if (trlist) itr = list%nltr(img)
+               if (trlist) then
+                  itr = list%tridx(img)
+               else
+                  itr = int(img)
+               end if
                rij = mol%xyz(:, iat) - (mol%xyz(:, jat) + lattr(:, itr))
                r2 = sum(rij**2)
                if (r2 > cutoff2 .or. r2 < 1.0e-12_wp) cycle
@@ -705,7 +711,7 @@ contains
       real(wp), allocatable :: gradient_local(:, :), sigma_local(:, :)
 
       cutoff2 = self%cutoff**2
-      trlist = allocated(list%nltr)
+      trlist = allocated(list%tridx)
       half = .not. list%complete
 
       if (self%cut > 0.0_wp) then
@@ -760,8 +766,11 @@ contains
             end if
 
             do img = imgst, imgfin
-               itr = int(img)
-               if (trlist) itr = list%nltr(img)
+               if (trlist) then
+                  itr = list%tridx(img)
+               else
+                  itr = int(img)
+               end if
                rij = mol%xyz(:, iat) - (mol%xyz(:, jat) + lattr(:, itr))
                r2 = sum(rij**2)
                if (r2 > cutoff2 .or. r2 < 1.0e-12_wp) cycle
@@ -949,7 +958,7 @@ contains
       real(wp), allocatable :: diagonal_local(:, :, :)
 
       cutoff2 = self%cutoff**2
-      trlist = allocated(list%nltr)
+      trlist = allocated(list%tridx)
       half = .not. list%complete
 
       if (self%cut > 0.0_wp) then
@@ -1015,8 +1024,11 @@ contains
 
             pair_box(:, :) = 0.0_wp
             do img = imgst, imgfin
-               itr = int(img)
-               if (trlist) itr = list%nltr(img)
+               if (trlist) then
+                  itr = list%tridx(img)
+               else
+                  itr = int(img)
+               end if
                rij = mol%xyz(:, iat) - (mol%xyz(:, jat) + lattr(:, itr))
                r2 = sum(rij**2)
                if (r2 > cutoff2 .or. r2 < 1.0e-12_wp) cycle
