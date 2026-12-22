@@ -35,15 +35,15 @@
 !> Every atom pair of the central cell is stored once, also in periodic systems,
 !> so that the list is the sparsity pattern of an nat x nat matrix. The periodic
 !> images of the pairs form a second-level list: the translations of the pair
-!> `nlat(kat)` are `trans(:, tridx(itr))` with `itr` from `inltr(kat)` to
+!> `nlat(kat)` are `trans(:, nltr(itr))` with `itr` from `inltr(kat)` to
 !> `inltr(kat+1)-1`. Each of them places an image of the neighbor at
-!> `xyz(:, nlat(kat)) + trans(:, tridx(itr))` within the cutoff.
+!> `xyz(:, nlat(kat)) + trans(:, nltr(itr))` within the cutoff.
 !>
 !> ```
 !> do kat = inl(iat), inl(iat+1) - 1
 !>    jat = nlat(kat)
 !>    do itr = inltr(kat), inltr(kat+1) - 1
-!>       vec = xyz(:, iat) - xyz(:, jat) - trans(:, tridx(itr))
+!>       vec = xyz(:, iat) - xyz(:, jat) - trans(:, nltr(itr))
 !> ```
 !>
 !> The first element of a row (`nlat(inl(i))`) is the diagonal entry of the atom
@@ -116,7 +116,7 @@ module mctc_csrlist_type
 
       !> Indices of the lattice translations of each neighbor, only allocated for
       !> periodic systems without Wigner-Seitz cell
-      integer, allocatable :: tridx(:)
+      integer, allocatable :: nltr(:)
 
       !> Lattice translation vectors
       real(wp), allocatable :: trans(:, :)
@@ -247,7 +247,7 @@ subroutine build_list(self, mol, error, wsc)
    real(wp) :: cutoff2, lat_inv(3, 3), cell_w(3), min_xyz(3), zero_vec(3), r2, det
 
    integer, allocatable :: cnt(:), icnt(:), self_tridx(:)
-   integer(i8), allocatable :: iatr(:)
+   integer(i8), allocatable :: tridx(:)
    real(wp), allocatable :: trans(:, :)
 
    nat = mol%nat
@@ -286,7 +286,7 @@ subroutine build_list(self, mol, error, wsc)
          allocate(wsc%tridx_list(0))
       else if (periodic) then
          allocate(self%inltr(1), source=1_i8)
-         allocate(self%tridx(0))
+         allocate(self%nltr(0))
       end if
       return
    end if
@@ -329,29 +329,29 @@ subroutine build_list(self, mol, error, wsc)
    ! 5. Counting pass, determines the exact size of every CSR array
    allocate(cnt(nat), source=0)
    allocate(icnt(nat), source=0)
-   allocate(iatr(nat + 1), source=1_i8)
-   call neighbor_pass(self, grid, use_wsc, .false., cnt, icnt, iatr, &
+   allocate(tridx(nat + 1), source=1_i8)
+   call neighbor_pass(self, grid, use_wsc, .false., cnt, icnt, tridx, &
       & self_tridx(:nself), nimg_max, error)
    if (allocated(error)) return
 
    ! 6. Offsets of each atom in the neighbor and the translation map
    do iat = 1, nat
       self%inl(iat + 1) = self%inl(iat) + int(cnt(iat), i8) + 1_i8
-      iatr(iat + 1) = iatr(iat) + int(icnt(iat), i8)
+      tridx(iat + 1) = tridx(iat) + int(icnt(iat), i8)
    end do
    npair = self%inl(nat + 1) - 1_i8
-   nimgs = iatr(nat + 1) - 1_i8
+   nimgs = tridx(nat + 1) - 1_i8
 
    ! 7. Allocate the CSR arrays
    allocate(self%nlat(npair))
    if (periodic) then
       allocate(self%inltr(npair + 1))
-      allocate(self%tridx(nimgs))
+      allocate(self%nltr(nimgs))
       self%inltr(npair + 1) = nimgs + 1_i8
    end if
 
    ! 8. Filling pass
-   call neighbor_pass(self, grid, use_wsc, .true., cnt, icnt, iatr, &
+   call neighbor_pass(self, grid, use_wsc, .true., cnt, icnt, tridx, &
       & self_tridx(:nself), nimg_max, error)
    if (allocated(error)) return
 
@@ -363,13 +363,13 @@ subroutine build_list(self, mol, error, wsc)
          wsc%nimg_list(kat) = int(self%inltr(kat + 1) - self%inltr(kat))
       end do
       call move_alloc(self%inltr, wsc%itr_list)
-      call move_alloc(self%tridx, wsc%tridx_list)
+      call move_alloc(self%nltr, wsc%tridx_list)
    end if
 
 end subroutine build_list
 
 !> Counting and filling pass over all cell pairs
-subroutine neighbor_pass(self, grid, use_wsc, lstore, cnt, icnt, iatr, &
+subroutine neighbor_pass(self, grid, use_wsc, lstore, cnt, icnt, tridx, &
    & self_tridx, nimg_max, error)
 
    !> Instance of the neighborlist, filled if lstore is set
@@ -391,7 +391,7 @@ subroutine neighbor_pass(self, grid, use_wsc, lstore, cnt, icnt, iatr, &
    integer, intent(inout) :: icnt(:)
 
    !> Offset of each atom in the translation map, only used when storing
-   integer(i8), intent(in) :: iatr(:)
+   integer(i8), intent(in) :: tridx(:)
 
    !> Translation indices of the diagonal entry
    integer, intent(in) :: self_tridx(:)
@@ -408,7 +408,7 @@ subroutine neighbor_pass(self, grid, use_wsc, lstore, cnt, icnt, iatr, &
    integer :: iat, jat, nn, nnst, inn, nimgs, nimg_count
    integer(i8) :: pos, itp, itpst
    real(wp) :: cutoff2, xi, yi, zi, xit, yit, zit, dx, dy, dz, r2, r2_min, vec(3)
-   logical :: ltridx, complete
+   logical :: lnltr, complete
    real(wp), allocatable :: trans(:, :)
 
    integer, allocatable :: jcl(:), itrl(:), tridx_arr(:)
@@ -418,7 +418,7 @@ subroutine neighbor_pass(self, grid, use_wsc, lstore, cnt, icnt, iatr, &
    cutoff2 = self%cutoff**2
    complete = self%complete
    allocate(trans, source=self%trans)
-   ltridx = grid%periodic
+   lnltr = grid%periodic
    ntr = 1
    if (grid%periodic) ntr = size(self%trans, 2)
    nmax = 0
@@ -430,8 +430,8 @@ subroutine neighbor_pass(self, grid, use_wsc, lstore, cnt, icnt, iatr, &
    !$omp& private(pos, itp, itpst) &
    !$omp& private(xi, yi, zi, xit, yit, zit, dx, dy, dz, r2, r2_min, vec) &
    !$omp& private(jcl, itrl) &
-   !$omp& shared(grid, error, self, lstore, iatr, cnt, icnt, nself, self_tridx) &
-   !$omp& shared(cutoff2, complete, use_wsc, ltridx, nsten, ntr, trans) &
+   !$omp& shared(grid, error, self, lstore, tridx, cnt, icnt, nself, self_tridx) &
+   !$omp& shared(cutoff2, complete, use_wsc, lnltr, nsten, ntr, trans) &
    !$omp& reduction(max: nmax)
    ! An image list with one entry per translation holds all images of a pair
    allocate(jcl(nsten), itrl(nsten), tridx_arr(size(trans, 2)))
@@ -462,10 +462,10 @@ subroutine neighbor_pass(self, grid, use_wsc, lstore, cnt, icnt, iatr, &
          if (lstore) then
             pos = self%inl(iat)
             self%nlat(pos) = iat
-            if (ltridx) then
-               itp = iatr(iat)
+            if (lnltr) then
+               itp = tridx(iat)
                self%inltr(pos) = itp
-               self%tridx(itp:itp + nself - 1) = self_tridx
+               self%nltr(itp:itp + nself - 1) = self_tridx
             end if
          end if
 
@@ -495,7 +495,7 @@ subroutine neighbor_pass(self, grid, use_wsc, lstore, cnt, icnt, iatr, &
 
             ! E. Examine the interatomic distances, a single translation gives
             ! at most one image of each atom
-            if (.not. ltridx .or. itrl(shift) > 0) then
+            if (.not. lnltr .or. itrl(shift) > 0) then
                xit = xi - trans(1, trst)
                yit = yi - trans(2, trst)
                zit = zi - trans(3, trst)
@@ -509,11 +509,11 @@ subroutine neighbor_pass(self, grid, use_wsc, lstore, cnt, icnt, iatr, &
                   nn = nn + 1
                   if (lstore) self%nlat(pos + nn) = grid%cellatidx(checkat)
                end do
-               if (lstore .and. ltridx) then
+               if (lstore .and. lnltr) then
                   itpst = itp + nimgs - nnst - 1
                   do inn = nnst + 1, nn
                      self%inltr(pos + inn) = itpst + inn
-                     self%tridx(itpst + inn) = trst
+                     self%nltr(itpst + inn) = trst
                   end do
                end if
                nimgs = nimgs + nn - nnst
@@ -553,9 +553,9 @@ subroutine neighbor_pass(self, grid, use_wsc, lstore, cnt, icnt, iatr, &
                nmax = max(nmax, nimg_count)
                if (lstore) then
                   self%nlat(pos + nn) = jat
-                  if (ltridx) then
+                  if (lnltr) then
                      self%inltr(pos + nn) = itp + nimgs
-                     self%tridx(itp + nimgs:itp + nimgs + nimg_count - 1) = &
+                     self%nltr(itp + nimgs:itp + nimgs + nimg_count - 1) = &
                         & tridx_arr(1:nimg_count)
                   end if
                end if

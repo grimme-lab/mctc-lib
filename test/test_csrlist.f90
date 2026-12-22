@@ -94,7 +94,7 @@ subroutine collect_csrlist(testsuite)
 end subroutine collect_csrlist
 
 !> Generate reference 1-based CSR list
-subroutine gen_verlet(mol, trans, cutoff, row_ptr, col_ind, tridx, complete)
+subroutine gen_verlet(mol, trans, cutoff, row_ptr, col_ind, nltr, complete)
 
    !> Molecular structure data
    type(structure_type), intent(in) :: mol
@@ -112,7 +112,7 @@ subroutine gen_verlet(mol, trans, cutoff, row_ptr, col_ind, tridx, complete)
    integer, allocatable, intent(out) :: col_ind(:)
 
    !> Cell index of the neighboring atom
-   integer, allocatable, intent(out) :: tridx(:)
+   integer, allocatable, intent(out) :: nltr(:)
 
    !> Whether a complete or a symmetrical upper-triangular map should be generated
    logical, intent(in) :: complete
@@ -124,17 +124,17 @@ subroutine gen_verlet(mol, trans, cutoff, row_ptr, col_ind, tridx, complete)
    cutoff2 = cutoff**2
 
    call resize(col_ind, 10*mol%nat)
-   call resize(tridx, 10*mol%nat)
+   call resize(nltr, 10*mol%nat)
    row_ptr(1) = 1
 
    do iat = 1, mol%nat
       ! 1. Insert Diagonal Element at start of row
       nnz = nnz + 1
       if (size(col_ind) < nnz) call resize(col_ind)
-      if (size(tridx) < nnz) call resize(tridx)
+      if (size(nltr) < nnz) call resize(nltr)
 
       col_ind(nnz) = iat
-      tridx(nnz) = 1
+      nltr(nnz) = 1
 
       ! 2. Off-Diagonal neighbors (inverse to fit the linked-cell list ordering)
       do jat = 1, mol%nat
@@ -150,16 +150,16 @@ subroutine gen_verlet(mol, trans, cutoff, row_ptr, col_ind, tridx, complete)
 
             nnz = nnz + 1
             if (size(col_ind) < nnz) call resize(col_ind)
-            if (size(tridx) < nnz) call resize(tridx)
+            if (size(nltr) < nnz) call resize(nltr)
             col_ind(nnz) = jat
-            tridx(nnz) = itr
+            nltr(nnz) = itr
          end do
       end do
       row_ptr(iat + 1) = nnz + 1
    end do
 
    call resize(col_ind, nnz)
-   call resize(tridx, nnz)
+   call resize(nltr, nnz)
 
 end subroutine gen_verlet
 
@@ -270,9 +270,9 @@ subroutine test_distance(error, mol, cutoff, trans, cmp)
    do iat = 1, mol%nat
       do kat = list%inl(iat) + 1, list%inl(iat+1) - 1
          jat = list%nlat(kat)
-         if (allocated(list%tridx)) then
+         if (allocated(list%nltr)) then
             do itr = list%inltr(kat), list%inltr(kat+1) - 1
-               vec(:) = mol%xyz(:, iat) - mol%xyz(:, jat) - trans(:, list%tridx(itr))
+               vec(:) = mol%xyz(:, iat) - mol%xyz(:, jat) - trans(:, list%nltr(itr))
                if (sum(vec**2) >= cutoff**2) then
                   call test_failed(error, &
                      & "The image in the neighborlist is outside the cutoff radius.")
@@ -311,7 +311,7 @@ subroutine test_mol_list_gen(error, mol, cutoff, trans, cmp)
 
    type(csr_list), allocatable :: list
 
-   integer, allocatable :: ref_ptr(:), ref_list(:), ref_tridx(:)
+   integer, allocatable :: ref_ptr(:), ref_list(:), ref_nltr(:)
    integer :: iat, jat
    integer(i8) :: kat
 
@@ -320,7 +320,7 @@ subroutine test_mol_list_gen(error, mol, cutoff, trans, cmp)
    if (allocated(error)) return
 
    allocate(ref_ptr(mol%nat + 1))
-   call gen_verlet(mol, trans, cutoff, ref_ptr, ref_list, ref_tridx, cmp)
+   call gen_verlet(mol, trans, cutoff, ref_ptr, ref_list, ref_nltr, cmp)
 
    if (any(list%inl /= ref_ptr)) then
       call test_failed(error, "neighborlist pointer array does not match reference.")
@@ -370,7 +370,7 @@ subroutine test_pbc_list_gen(error, mol, cutoff, trans, cmp)
    type(csr_list), allocatable :: list
 
    ! Reference list with one entry for every image
-   integer, allocatable :: ref_ptr(:), ref_list(:), ref_tridx(:)
+   integer, allocatable :: ref_ptr(:), ref_list(:), ref_nltr(:)
    integer, allocatable :: nimg(:)
    integer :: iat, jat, ref
    integer(i8) :: kat, itr
@@ -380,7 +380,7 @@ subroutine test_pbc_list_gen(error, mol, cutoff, trans, cmp)
    if (allocated(error)) return
 
    allocate(ref_ptr(mol%nat + 1))
-   call gen_verlet(mol, trans, cutoff, ref_ptr, ref_list, ref_tridx, cmp)
+   call gen_verlet(mol, trans, cutoff, ref_ptr, ref_list, ref_nltr, cmp)
 
    if (size(list%inltr) /= size(list%nlat) + 1) then
       call test_failed(error, "Translation offsets do not match the neighborlist.")
@@ -389,7 +389,7 @@ subroutine test_pbc_list_gen(error, mol, cutoff, trans, cmp)
 
    ! The translation offsets cover the complete translation map
    if (list%inltr(1) /= 1_i8 &
-      & .or. list%inltr(size(list%inltr)) /= size(list%tridx, kind=i8) + 1_i8) then
+      & .or. list%inltr(size(list%inltr)) /= size(list%nltr, kind=i8) + 1_i8) then
       call test_failed(error, "Translation offsets do not cover the translation map.")
       return
    end if
@@ -426,12 +426,12 @@ subroutine test_pbc_list_gen(error, mol, cutoff, trans, cmp)
          call check(error, int(list%inltr(kat+1) - list%inltr(kat)), nimg(jat))
          if (allocated(error)) return
          do itr = list%inltr(kat), list%inltr(kat+1) - 1
-            if (any(list%tridx(itr) == list%tridx(itr+1:list%inltr(kat+1)-1))) then
+            if (any(list%nltr(itr) == list%nltr(itr+1:list%inltr(kat+1)-1))) then
                call test_failed(error, "Translation is stored more than once.")
                return
             end if
             if (.not. any(ref_list(ref_ptr(iat)+1:ref_ptr(iat+1)-1) == jat .and. &
-               & ref_tridx(ref_ptr(iat)+1:ref_ptr(iat+1)-1) == list%tridx(itr))) then
+               & ref_nltr(ref_ptr(iat)+1:ref_ptr(iat+1)-1) == list%nltr(itr))) then
                call test_failed(error, "Translation does not match the reference.")
                return
             end if
@@ -1394,12 +1394,12 @@ subroutine test_empty_structure(error)
    mol%nat = 0
    call new_csr_list(list, mol, error, cutoff=5.0_wp)
    if (allocated(error)) return
-   if (.not.allocated(list%nlat) .or. .not.allocated(list%tridx) &
+   if (.not.allocated(list%nlat) .or. .not.allocated(list%nltr) &
       & .or. .not.allocated(list%inltr)) then
       call test_failed(error, "Index arrays of an empty structure are not allocated")
       return
    end if
-   call check(error, size(list%nlat) + size(list%tridx), 0)
+   call check(error, size(list%nlat) + size(list%nltr), 0)
    if (allocated(error)) return
    call check(error, size(list%inltr), 1)
 
@@ -1436,7 +1436,7 @@ subroutine test_single_atom_large_cell(error)
    if (allocated(error)) return
    call check(error, size(list%inltr), 2)
    if (allocated(error)) return
-   call check(error, size(list%tridx), 0)
+   call check(error, size(list%nltr), 0)
    if (allocated(error)) return
 
    call test_pbc_list_gen(error, mol, cutoff, trans=trans, cmp=.false.)
@@ -1472,7 +1472,7 @@ subroutine test_single_atom_small_cell(error)
 
    call check(error, size(list%nlat), 1)
    if (allocated(error)) return
-   if (size(list%tridx) <= 1) then
+   if (size(list%nltr) <= 1) then
       call test_failed(error, "Periodic self-images are missing.")
       return
    end if

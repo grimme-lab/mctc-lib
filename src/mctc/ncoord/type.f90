@@ -313,7 +313,7 @@ contains
 
       cn(:) = 0.0_wp
       cutoff2 = self%cutoff**2
-      trlist = allocated(list%tridx)
+      trlist = allocated(list%nltr)
       half = .not. list%complete
 
       if (trlist) then
@@ -345,7 +345,7 @@ contains
 
             do img = imgst, imgfin
                if (trlist) then
-                  itr = list%tridx(img)
+                  itr = list%nltr(img)
                else
                   itr = int(img)
                end if
@@ -500,7 +500,7 @@ contains
       dcndL(:, :, :) = 0.0_wp
       cutoff2 = self%cutoff**2
       half = .not. list%complete
-      trlist = allocated(list%tridx)
+      trlist = allocated(list%nltr)
 
       ! Periodic lists store the images of each pair, indexing the list translations
       if (trlist) then
@@ -537,7 +537,7 @@ contains
 
             do img = imgst, imgfin
                if (trlist) then
-                  itr = list%tridx(img)
+                  itr = list%nltr(img)
                else
                   itr = int(img)
                end if
@@ -711,7 +711,7 @@ contains
       real(wp), allocatable :: gradient_local(:, :), sigma_local(:, :)
 
       cutoff2 = self%cutoff**2
-      trlist = allocated(list%tridx)
+      trlist = allocated(list%nltr)
       half = .not. list%complete
 
       if (self%cut > 0.0_wp) then
@@ -767,7 +767,7 @@ contains
 
             do img = imgst, imgfin
                if (trlist) then
-                  itr = list%tridx(img)
+                  itr = list%nltr(img)
                else
                   itr = int(img)
                end if
@@ -958,7 +958,7 @@ contains
       real(wp), allocatable :: diagonal_local(:, :, :)
 
       cutoff2 = self%cutoff**2
-      trlist = allocated(list%tridx)
+      trlist = allocated(list%nltr)
       half = .not. list%complete
 
       if (self%cut > 0.0_wp) then
@@ -1025,7 +1025,7 @@ contains
             pair_box(:, :) = 0.0_wp
             do img = imgst, imgfin
                if (trlist) then
-                  itr = list%tridx(img)
+                  itr = list%nltr(img)
                else
                   itr = int(img)
                end if

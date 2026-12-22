@@ -477,10 +477,10 @@ do iat = 1, mol%nat
    ! The first entry of each row is the atom itself
    do kat = list%inl(iat), list%inl(iat + 1) - 1
       jat = list%nlat(kat)
-      if (allocated(list%tridx)) then
+      if (allocated(list%nltr)) then
          ! Periodic system: all images of the pair within the cutoff
          do img = list%inltr(kat), list%inltr(kat + 1) - 1
-            rij = mol%xyz(:, iat) - mol%xyz(:, jat) - list%trans(:, list%tridx(img))
+            rij = mol%xyz(:, iat) - mol%xyz(:, jat) - list%trans(:, list%nltr(img))
          end do
       else
          ! Molecular system: the pair itself
@@ -497,11 +497,11 @@ Notes on the layout:
   The diagonal entry ``nlat(inl(iat)) == iat`` is always present.
 - By default only the upper triangle (``jat > iat``) is stored; pass ``complete=.true.`` for the full matrix.
 - In periodic systems the images of each pair form a second-level CSR list:
-  the translations of entry ``kat`` are ``list%trans(:, list%tridx(img))`` for ``img`` from ``inltr(kat)`` to ``inltr(kat+1)-1``.
+  the translations of entry ``kat`` are ``list%trans(:, list%nltr(img))`` for ``img`` from ``inltr(kat)`` to ``inltr(kat+1)-1``.
   The diagonal entry holds the periodic images of the atom itself, without the atom, and can be empty.
-  For molecular systems ``inltr`` and ``tridx`` are not allocated.
+  For molecular systems ``inltr`` and ``nltr`` are not allocated.
 - The lattice translations are generated from the cutoff unless they are passed with ``trans=``.
-- With the optional ``wsc`` argument, the nearest images of each pair are searched in the Wigner-Seitz cell instead and returned in ``wsc%itr_list``, ``wsc%nimg_list`` and ``wsc%tridx_list``; ``list%tridx`` is then not allocated.
+- With the optional ``wsc`` argument, the nearest images of each pair are searched in the Wigner-Seitz cell instead and returned in ``wsc%itr_list``, ``wsc%nimg_list`` and ``wsc%tridx_list``; ``list%nltr`` is then not allocated.
 - A matrix stored in an array that runs parallel to ``nlat`` can be multiplied with ``spgemv_csr`` (complete list) or ``spsymv_csr`` (upper triangle).
   For periodic systems, sum all images of a pair into its single element first.
 - The coordination number routines accept the list through the ``list`` argument of ``get_cn``.
