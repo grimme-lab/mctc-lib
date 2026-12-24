@@ -138,8 +138,11 @@ module mctc_csrlist_type
       !> Periodic boundaries flag of each grid direction
       logical :: pbc(3) = .false.
 
-      !> If true, every neighboring linked cell is a periodic unit cell, i.e.,
-      !> its lattice translation follows directly from the PBCs
+      !> Periodic directions with at least 3 linked cells, along which the lattice
+      !> shift of a neighboring linked cell follows directly from the PBCs
+      logical :: direct(3) = .false.
+
+      !> If true, every neighboring linked cell has at most one translation
       logical :: single = .false.
 
       !> Stencil offsets of the cells scanned for each cell
@@ -154,9 +157,15 @@ module mctc_csrlist_type
       !> Cell-ordered coordinates, kept as separate streams for vectorisation
       real(wp), allocatable :: x(:), y(:), z(:)
 
-      !> Index of the lattice translation for each pbc shift in
-      !> {-1,0,1}^3, zero if no translation vector matches that image
-      integer :: trmap(-1:1, -1:1, -1:1) = 0
+      !> Indices of the lattice translations, grouped by their pbc shift
+      integer, allocatable :: trlist(:)
+
+      !> First entry in `trlist` for each pbc shift in {-1,0,1}^3, the shift
+      !> is zero along all directions without direct lookup
+      integer :: trst(-1:1, -1:1, -1:1) = 1
+
+      !> Last entry in `trlist` for each pbc shift in {-1,0,1}^3
+      integer :: trfin(-1:1, -1:1, -1:1) = 0
    end type grid_type
 
 
@@ -241,7 +250,7 @@ subroutine build_list(self, mol, error, wsc)
 
    type(grid_type) :: grid
 
-   logical :: periodic, use_wsc, lshift, lmulti
+   logical :: periodic, use_wsc, lshift
    integer :: nat, iat, itr, nself, nimg_max, nimg_count
    integer(i8) :: npair, nimgs, kat
    real(wp) :: cutoff2, lat_inv(3, 3), cell_w(3), min_xyz(3), zero_vec(3), r2, det
@@ -298,16 +307,12 @@ subroutine build_list(self, mol, error, wsc)
    call sort_atoms(mol, grid, lat_inv, min_xyz, cell_w, lshift)
 
    ! 3. Stencil of neighboring linked cells examined around each cell.
-   call build_stencil(grid, lmulti)
-
-   ! For a case where the grid consists of a single cell
-   grid%single = periodic .and. .not. use_wsc .and. .not. lmulti .and. .not. lshift
-   if (grid%single) then
-      ! Fill `trmap` by mapping each translation vector with an integer lattice shift
-      ! in {-1,0,1}^3 set to its index in the translation list
-      call build_shift_map(grid, self%trans, lat_inv)
-      grid%single = grid%trmap(0, 0, 0) > 0
-   end if
+   call build_stencil(grid)
+   ! Translations to examine for each linked cell of the stencil. The lookup
+   ! requires all atoms to be in the primitive cell, and the Wigner-Seitz search
+   ! always compares all images.
+   call build_shift_map(grid, self%trans, lat_inv, &
+      & periodic .and. .not. use_wsc .and. .not. lshift)
 
    ! 4. Resolve diagonal self-images, which are independent of the atom.
    ! An image list with one entry per translation holds all images.
@@ -402,7 +407,7 @@ subroutine neighbor_pass(self, grid, use_wsc, lstore, cnt, icnt, tridx, &
    !> Error message, set if the two passes disagree
    type(error_type), allocatable, intent(out) :: error
 
-   integer :: nsten, ntr, nmax, nself
+   integer :: nsten, nmax, nself
    integer :: ic, shift, ns, jc, lcatidx, lcatidxst, lcatidxfin
    integer :: checkat, checkatst, checkatfin, tr, trst, trfin
    integer :: iat, jat, nn, nnst, inn, nimgs, nimg_count
@@ -411,16 +416,15 @@ subroutine neighbor_pass(self, grid, use_wsc, lstore, cnt, icnt, tridx, &
    logical :: lnltr, complete
    real(wp), allocatable :: trans(:, :)
 
-   integer, allocatable :: jcl(:), itrl(:), tridx_arr(:)
+   integer, allocatable :: jcl(:), itrl(:, :), tridx_arr(:)
 
    nsten = size(grid%off, 2)
    nself = size(self_tridx)
    cutoff2 = self%cutoff**2
    complete = self%complete
-   allocate(trans, source=self%trans)
+   ! Same order as in the translation lookup, to scan them contiguously
+   trans = self%trans(:, grid%trlist)
    lnltr = grid%periodic
-   ntr = 1
-   if (grid%periodic) ntr = size(self%trans, 2)
    nmax = 0
 
    !$omp parallel default(none)&
@@ -431,10 +435,10 @@ subroutine neighbor_pass(self, grid, use_wsc, lstore, cnt, icnt, tridx, &
    !$omp& private(xi, yi, zi, xit, yit, zit, dx, dy, dz, r2, r2_min, vec) &
    !$omp& private(jcl, itrl) &
    !$omp& shared(grid, error, self, lstore, tridx, cnt, icnt, nself, self_tridx) &
-   !$omp& shared(cutoff2, complete, use_wsc, lnltr, nsten, ntr, trans) &
+   !$omp& shared(cutoff2, complete, use_wsc, lnltr, nsten, trans) &
    !$omp& reduction(max: nmax)
    ! An image list with one entry per translation holds all images of a pair
-   allocate(jcl(nsten), itrl(nsten), tridx_arr(size(trans, 2)))
+   allocate(jcl(nsten), itrl(2, nsten), tridx_arr(size(trans, 2)))
 
    !$omp do schedule(runtime)
    ! Loop over all cells in the grid instead of each individual atom
@@ -485,17 +489,12 @@ subroutine neighbor_pass(self, grid, use_wsc, lstore, cnt, icnt, tridx, &
             end if
 
             ! Translations to examine for the atoms of the linked cell
-            if (itrl(shift) > 0) then
-               trst = itrl(shift)
-               trfin = itrl(shift)
-            else
-               trst = 1
-               trfin = ntr
-            end if
+            trst = itrl(1, shift)
+            trfin = itrl(2, shift)
 
             ! E. Examine the interatomic distances, a single translation gives
             ! at most one image of each atom
-            if (.not. lnltr .or. itrl(shift) > 0) then
+            if (.not. lnltr .or. grid%single) then
                xit = xi - trans(1, trst)
                yit = yi - trans(2, trst)
                zit = zi - trans(3, trst)
@@ -513,7 +512,7 @@ subroutine neighbor_pass(self, grid, use_wsc, lstore, cnt, icnt, tridx, &
                   itpst = itp + nimgs - nnst - 1
                   do inn = nnst + 1, nn
                      self%inltr(pos + inn) = itpst + inn
-                     self%nltr(itpst + inn) = trst
+                     self%nltr(itpst + inn) = grid%trlist(trst)
                   end do
                end if
                nimgs = nimgs + nn - nnst
@@ -556,7 +555,7 @@ subroutine neighbor_pass(self, grid, use_wsc, lstore, cnt, icnt, tridx, &
                   if (lnltr) then
                      self%inltr(pos + nn) = itp + nimgs
                      self%nltr(itp + nimgs:itp + nimgs + nimg_count - 1) = &
-                        & tridx_arr(1:nimg_count)
+                        & grid%trlist(tridx_arr(1:nimg_count))
                   end if
                end if
                nimgs = nimgs + nimg_count
@@ -603,13 +602,13 @@ pure subroutine resolve_stencil(grid, ic, jcl, itrl, ns)
    !> Indices of the cells to scan
    integer, intent(out) :: jcl(:)
 
-   !> Translation index of each cell, zero if unresolved
-   integer, intent(out) :: itrl(:)
+   !> First and last entry in the grouped translations of each cell
+   integer, intent(out) :: itrl(:, :)
 
    !> Number of cells to scan
    integer, intent(out) :: ns
 
-   integer :: nx, ny, nxy, d, shift, itr, icell(3), jcell(3), pshift(3)
+   integer :: nx, ny, nxy, d, shift, trst, trfin, icell(3), jcell(3), pshift(3)
    logical :: inside
 
    nx = grid%n_xyz(1)
@@ -629,6 +628,7 @@ pure subroutine resolve_stencil(grid, ic, jcl, itrl, ns)
          if (grid%pbc(d)) then
             call get_translation_index(icell(d) + grid%off(d, shift), grid%n_xyz(d), &
                & jcell(d), pshift(d))
+            if (.not. grid%direct(d)) pshift(d) = 0
          else
             jcell(d) = icell(d) + grid%off(d, shift)
             inside = inside .and. jcell(d) >= 1 .and. jcell(d) <= grid%n_xyz(d)
@@ -636,16 +636,14 @@ pure subroutine resolve_stencil(grid, ic, jcl, itrl, ns)
       end do
       if (.not. inside) cycle
 
-      itr = 0
-      if (grid%single) then
-         itr = grid%trmap(pshift(1), pshift(2), pshift(3))
-         ! A shift without a matching translation cannot contribute
-         if (itr == 0) cycle
-      end if
+      ! A shift without a matching translation cannot contribute
+      trst = grid%trst(pshift(1), pshift(2), pshift(3))
+      trfin = grid%trfin(pshift(1), pshift(2), pshift(3))
+      if (trfin < trst) cycle
 
       ns = ns + 1
       jcl(ns) = jcell(1) + nx*(jcell(2) - 1) + nxy*(jcell(3) - 1)
-      itrl(ns) = itr
+      itrl(:, ns) = [trst, trfin]
    end do
 
 end subroutine resolve_stencil
@@ -827,25 +825,22 @@ end subroutine sort_atoms
 
 !> Build the offsets of the neighboring linked cells: the 27 adjacent cells, or
 !> all linked cells along periodic directions with fewer than 3 linked cells
-subroutine build_stencil(grid, lmulti)
+subroutine build_stencil(grid)
 
    !> Cell-sorted linked cell grid
    type(grid_type), intent(inout) :: grid
-
-   !> Cells are visited as several periodic images of each other
-   logical, intent(out) :: lmulti
 
    integer :: lo(3), hi(3)
    integer :: dim, di, dj, dk, nsten
    integer, allocatable :: off(:, :)
 
-   lmulti = .false.
+   grid%direct(:) = grid%pbc .and. grid%n_xyz >= 3
 
    do dim = 1, 3
-      if (grid%pbc(dim) .and. grid%n_xyz(dim) < 3) then
+      if (grid%pbc(dim) .and. .not. grid%direct(dim)) then
+         ! Linked cells are several periodic images of each other
          lo(dim) = 0
          hi(dim) = grid%n_xyz(dim) - 1
-         lmulti = .true.
       else
          lo(dim) = -1
          hi(dim) = 1
@@ -867,8 +862,11 @@ subroutine build_stencil(grid, lmulti)
 
 end subroutine build_stencil
 
-!> Map the integer lattice shift of a cyclic cell to its translation index
-subroutine build_shift_map(grid, trans, lat_inv)
+!> Group the translations by their integer lattice shift along the directions
+!> with direct lookup. Neighboring linked cells along these directions only
+!> require the translations of a single shift, while all translations are kept
+!> along the other periodic directions.
+subroutine build_shift_map(grid, trans, lat_inv, lookup)
 
    !> Cell-sorted linked cell grid
    type(grid_type), intent(inout) :: grid
@@ -879,17 +877,57 @@ subroutine build_shift_map(grid, trans, lat_inv)
    !> Inverse of the lattice matrix
    real(wp), intent(in) :: lat_inv(3, 3)
 
-   integer :: itr, ishift(3)
-   real(wp) :: rshift(3)
+   !> Allow the lookup, otherwise all translations are kept for every shift
+   logical, intent(in) :: lookup
 
-   grid%trmap = 0
-   do itr = 1, size(trans, 2)
-      rshift = matmul(lat_inv, trans(:, itr))
-      ishift = nint(rshift)
-      if (any(abs(ishift) > 1)) cycle
-      if (maxval(abs(rshift - ishift)) > shift_tol) cycle
-      grid%trmap(ishift(1), ishift(2), ishift(3)) = itr
+   integer :: itr, ntr, i, j, k
+   integer, allocatable :: ishift(:, :)
+   real(wp) :: rshift(3)
+   logical :: valid
+
+   ! Without lookup every linked cell examines all translations
+   grid%single = .false.
+   grid%trlist = [(itr, itr = 1, size(trans, 2))]
+   grid%trst = 1
+   grid%trfin = size(trans, 2)
+
+   valid = lookup .and. any(grid%direct)
+   if (valid) then
+      allocate(ishift(3, size(trans, 2)))
+      do itr = 1, size(trans, 2)
+         rshift = matmul(lat_inv, trans(:, itr))
+         ishift(:, itr) = nint(rshift)
+         ! Only integer shifts along the periodic directions can be looked up
+         valid = valid .and. all(abs(rshift - ishift(:, itr)) <= shift_tol) &
+            & .and. all(grid%pbc .or. ishift(:, itr) == 0)
+         where (.not. grid%direct) ishift(:, itr) = 0
+      end do
+   end if
+
+   if (.not. valid) then
+      grid%direct(:) = .false.
+      return
+   end if
+
+   ! Shifts beyond the adjacent cells are outside the cutoff and left out
+   ntr = 0
+   do k = -1, 1
+      do j = -1, 1
+         do i = -1, 1
+            grid%trst(i, j, k) = ntr + 1
+            do itr = 1, size(trans, 2)
+               if (any(ishift(:, itr) /= [i, j, k])) cycle
+               ntr = ntr + 1
+               grid%trlist(ntr) = itr
+            end do
+            grid%trfin(i, j, k) = ntr
+         end do
+      end do
    end do
+   grid%trlist = grid%trlist(:ntr)
+
+   grid%single = all(grid%direct .or. .not. grid%pbc) &
+      & .and. all(grid%trfin <= grid%trst)
 
 end subroutine build_shift_map
 

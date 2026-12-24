@@ -64,6 +64,8 @@ subroutine collect_csrlist(testsuite)
       & new_unittest("csr-vs-verlet-x01", test_list_x01), &
       & new_unittest("csr-vs-verlet-x02", test_list_x02), &
       & new_unittest("csr-vs-verlet-x02-1x1x4", test_list_x02_114), &
+      & new_unittest("csr-vs-verlet-x02-1x1x4-wrapped", test_list_x02_114_wrapped), &
+      & new_unittest("csr-vs-verlet-x02-1x4x4-wrapped", test_list_x02_144_wrapped), &
       & new_unittest("csr-vs-verlet-mb01", test_list_mb01), &
       & new_unittest("csr-vs-verlet-mb02", test_list_mb02), &
       & new_unittest("csr-vs-verlet-water-complete", test_list_water_complete), &
@@ -850,6 +852,57 @@ subroutine test_list_x02_114(error)
    call test_pbc_list_gen(error, mol, cutoff, trans=trans, cmp=.false.)
 
 end subroutine test_list_x02_114
+
+
+!> Direct translation lookup along one direction, two directions are too short
+subroutine test_list_x02_114_wrapped(error)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(structure_type) :: mol
+   real(wp), parameter :: cutoff = 29.0_wp
+   real(wp), allocatable :: trans(:, :)
+   integer, parameter :: supercell(3) = [1, 1, 4]
+
+   call get_structure(mol, "x02")
+   call make_supercell(mol, supercell)
+   call wrap_to_central_cell(mol%xyz, mol%lattice, mol%periodic)
+   call get_lattice_points(mol%periodic, mol%lattice, cutoff, trans, error)
+   if (allocated(error)) return
+
+   call test_pbc_list_gen(error, mol, cutoff, trans=trans, cmp=.false.)
+   if (allocated(error)) return
+
+   call test_pbc_list_gen(error, mol, cutoff, trans=trans, cmp=.true.)
+
+end subroutine test_list_x02_114_wrapped
+
+
+!> Direct translation lookup along two directions, one direction is too short
+subroutine test_list_x02_144_wrapped(error)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(structure_type) :: mol
+   real(wp), parameter :: cutoff = 29.0_wp
+   real(wp), allocatable :: trans(:, :)
+   integer, parameter :: supercell(3) = [1, 4, 4]
+
+   call get_structure(mol, "x02")
+   call make_supercell(mol, supercell)
+   call wrap_to_central_cell(mol%xyz, mol%lattice, mol%periodic)
+   call get_lattice_points(mol%periodic, mol%lattice, cutoff, trans, error)
+   if (allocated(error)) return
+
+   call test_pbc_list_gen(error, mol, cutoff, trans=trans, cmp=.false.)
+   if (allocated(error)) return
+
+   call test_pbc_list_gen(error, mol, cutoff, trans=trans, cmp=.true.)
+
+end subroutine test_list_x02_144_wrapped
+
 
 subroutine test_list_mb01(error)
 

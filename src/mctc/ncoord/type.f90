@@ -148,6 +148,16 @@ contains
 
       real(wp), allocatable :: lattr(:, :)
 
+      ! Lists with stored images provide the lattice points as well. The lattice
+      ! points of a Wigner-Seitz list only cover the nearest images.
+      if (present(list)) then
+         if (allocated(list%nltr)) then
+            call get_coordination_number(self, mol, list%trans, cn, dcndr, dcndL, &
+               & list, dcndrlist)
+            return
+         end if
+      end if
+
       call get_lattice_points(mol%periodic, mol%lattice, self%cutoff, lattr, error)
       if (allocated(error)) return
 
@@ -343,6 +353,8 @@ contains
                imgfin = size(lattr, dim=2)
             end if
 
+            ! Sum over all images, the atoms are updated once for each pair
+            countf = 0.0_wp
             do img = imgst, imgfin
                if (trlist) then
                   itr = list%nltr(img)
@@ -354,15 +366,14 @@ contains
                if (r2 > cutoff2 .or. r2 < 1.0e-12_wp) cycle
                r1 = sqrt(r2)
 
-               countf = den * self%ncoord_count(izp, jzp, r1)
-
-               cn_local(iat) = cn_local(iat) + countf
-               ! Upper triangular list, add the mirrored contribution to atom j
-               if (half .and. iat /= jat) then
-                  cn_local(jat) = cn_local(jat) + countf * self%directed_factor
-               end if
-
+               countf = countf + den * self%ncoord_count(izp, jzp, r1)
             end do
+
+            cn_local(iat) = cn_local(iat) + countf
+            ! Upper triangular list, add the mirrored contribution to atom j
+            if (half .and. iat /= jat) then
+               cn_local(jat) = cn_local(jat) + countf * self%directed_factor
+            end if
          end do
       end do
       !$omp end do
@@ -490,6 +501,7 @@ contains
       integer :: iat, jat, izp, jzp, itr
       integer(i8) :: kat, img, imgst, imgfin
       real(wp) :: r2, r1, rij(3), countf, countd(3), sigma(3, 3), cutoff2, den
+      real(wp) :: dcount(3)
       logical :: trlist, half
       real(wp), allocatable :: lattr(:, :)
 
@@ -513,7 +525,7 @@ contains
       !$omp shared(self, mol, list, lattr, cutoff2, cn, dcndrlist, dcndL) &
       !$omp shared(trlist, half) &
       !$omp private(iat, jat, kat, itr, img, imgst, imgfin, izp, jzp, r2, rij, r1) &
-      !$omp private(den, countf, countd, sigma) &
+      !$omp private(den, countf, countd, dcount, sigma) &
       !$omp private(cn_local, dcndrdiag_local, dcndL_local)
       allocate(cn_local, source=cn)
       allocate(dcndrdiag_local(3, mol%nat), source=0.0_wp)
@@ -522,7 +534,6 @@ contains
       do iat = 1, mol%nat
          izp = mol%id(iat)
          do kat = list%inl(iat), list%inl(iat + 1) - 1
-            dcndrlist(:, kat) = 0.0_wp
             jat = list%nlat(kat)
             jzp = mol%id(jat)
             den = self%get_en_factor(izp, jzp)
@@ -535,6 +546,10 @@ contains
                imgfin = size(lattr, dim=2)
             end if
 
+            ! Sum over all images, the atoms are updated once for each pair
+            countf = 0.0_wp
+            countd(:) = 0.0_wp
+            sigma(:, :) = 0.0_wp
             do img = imgst, imgfin
                if (trlist) then
                   itr = list%nltr(img)
@@ -546,30 +561,33 @@ contains
                if (r2 > cutoff2 .or. r2 < 1.0e-12_wp) cycle
                r1 = sqrt(r2)
 
-               countf = den * self%ncoord_count(izp, jzp, r1)
-               countd = (den * self%ncoord_dcount(izp, jzp, r1) / r1) * rij
-               sigma = outerprod(rij, countd)
-
-               cn_local(iat) = cn_local(iat) + countf
-               dcndL_local(:, :, iat) = dcndL_local(:, :, iat) + sigma
-
-               ! Self-images move rigidly with the atom, no Cartesian derivative
-               if (iat == jat) cycle
-
-               ! Derivatives of CN(j) and CN(i) with respect to the position of atom i
-               dcndrlist(:, kat) = dcndrlist(:, kat) + countd * self%directed_factor
-               dcndrdiag_local(:, iat) = dcndrdiag_local(:, iat) + countd
-
-               ! Upper triangular list, add the mirrored contributions to atom j
-               if (half) then
-                  cn_local(jat) = cn_local(jat) + countf * self%directed_factor
-                  dcndL_local(:, :, jat) = dcndL_local(:, :, jat) &
-                     & + sigma * self%directed_factor
-                  dcndrdiag_local(:, jat) = dcndrdiag_local(:, jat) &
-                     & - countd * self%directed_factor
-               end if
-
+               dcount(:) = (den * self%ncoord_dcount(izp, jzp, r1) / r1) * rij
+               countf = countf + den * self%ncoord_count(izp, jzp, r1)
+               countd(:) = countd + dcount
+               sigma(:, :) = sigma + outerprod(rij, dcount)
             end do
+
+            cn_local(iat) = cn_local(iat) + countf
+            dcndL_local(:, :, iat) = dcndL_local(:, :, iat) + sigma
+
+            ! Self-images move rigidly with the atom, no Cartesian derivative
+            if (iat == jat) then
+               dcndrlist(:, kat) = 0.0_wp
+               cycle
+            end if
+
+            ! Derivatives of CN(j) and CN(i) with respect to the position of atom i
+            dcndrlist(:, kat) = countd * self%directed_factor
+            dcndrdiag_local(:, iat) = dcndrdiag_local(:, iat) + countd
+
+            ! Upper triangular list, add the mirrored contributions to atom j
+            if (half) then
+               cn_local(jat) = cn_local(jat) + countf * self%directed_factor
+               dcndL_local(:, :, jat) = dcndL_local(:, :, jat) &
+                  & + sigma * self%directed_factor
+               dcndrdiag_local(:, jat) = dcndrdiag_local(:, jat) &
+                  & - countd * self%directed_factor
+            end if
          end do
       end do
       !$omp end do
@@ -702,7 +720,7 @@ contains
       integer :: iat, jat, izp, jzp, itr
       integer(i8) :: kat, img, imgst, imgfin
       logical :: trlist, half
-      real(wp) :: r2, r1, rij(3), countd(3), ds(3, 3), cutoff2, den
+      real(wp) :: r2, r1, rij(3), dcount(3), countd(3), ds(3, 3), cutoff2, den
       real(wp) :: idamp, jdamp, dEdcnij, dEdcns
       real(wp), allocatable :: cn(:), lattr(:, :)
 
@@ -729,8 +747,8 @@ contains
       !$omp shared(self, mol, list, lattr, cutoff2, dEdcn, gradient, sigma, cn) &
       !$omp shared(trlist, half) &
       !$omp private(iat, jat, kat, itr, img, imgst, imgfin, izp, jzp, r2, rij, r1) &
-      !$omp private(countd, ds, den, gradient_local, sigma_local, idamp, jdamp) &
-      !$omp private(dEdcnij, dEdcns)
+      !$omp private(dcount, countd, ds, den, gradient_local, sigma_local) &
+      !$omp private(idamp, jdamp, dEdcnij, dEdcns)
       allocate(gradient_local(size(gradient, 1), size(gradient, 2)), source=0.0_wp)
       allocate(sigma_local(size(sigma, 1), size(sigma, 2)), source=0.0_wp)
       !$omp do schedule(runtime)
@@ -765,6 +783,9 @@ contains
                imgfin = size(lattr, dim=2)
             end if
 
+            ! Sum over all images, the atoms are updated once for each pair
+            countd(:) = 0.0_wp
+            ds(:, :) = 0.0_wp
             do img = imgst, imgfin
                if (trlist) then
                   itr = list%nltr(img)
@@ -776,18 +797,20 @@ contains
                if (r2 > cutoff2 .or. r2 < 1.0e-12_wp) cycle
                r1 = sqrt(r2)
 
-               countd = (den * self%ncoord_dcount(izp, jzp, r1) / r1) * rij
-
-               ds = outerprod(rij, countd)
-               sigma_local(:, :) = sigma_local(:, :) + ds * dEdcns
-
-               if (iat == jat) cycle
-
-               gradient_local(:, iat) = gradient_local(:, iat) + countd * dEdcnij
-               if (half) then
-                  gradient_local(:, jat) = gradient_local(:, jat) - countd * dEdcnij
-               end if
+               dcount(:) = (den * self%ncoord_dcount(izp, jzp, r1) / r1) * rij
+               countd(:) = countd + dcount
+               ds(:, :) = ds + outerprod(rij, dcount)
             end do
+
+            sigma_local(:, :) = sigma_local(:, :) + ds * dEdcns
+
+            ! Self-images move rigidly with the atom, no Cartesian derivative
+            if (iat == jat) cycle
+
+            gradient_local(:, iat) = gradient_local(:, iat) + countd * dEdcnij
+            if (half) then
+               gradient_local(:, jat) = gradient_local(:, jat) - countd * dEdcnij
+            end if
          end do
       end do
       !$omp end do
