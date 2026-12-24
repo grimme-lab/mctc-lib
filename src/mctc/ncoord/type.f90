@@ -132,7 +132,7 @@ contains
       class(ncoord_type), intent(in) :: self
       !> Molecular structure data
       type(structure_type), intent(in) :: mol
-      !> CSR list for neighbourlist-based CN evaluation
+      !> CSR list for neighborlist-based CN evaluation
       type(csr_list), intent(in), optional :: list
       !> Error function coordination number.
       real(wp), intent(out) :: cn(:)
@@ -147,6 +147,16 @@ contains
       real(wp), intent(out), optional :: dcndrlist(:, :)
 
       real(wp), allocatable :: lattr(:, :)
+
+      ! Lists with stored images provide the lattice points as well. The lattice
+      ! points of a Wigner-Seitz list only cover the nearest images.
+      if (present(list)) then
+         if (allocated(list%nltr)) then
+            call get_coordination_number(self, mol, list%trans, cn, dcndr, dcndL, &
+               & list, dcndrlist)
+            return
+         end if
+      end if
 
       call get_lattice_points(mol%periodic, mol%lattice, self%cutoff, lattr, error)
       if (allocated(error)) return
@@ -163,7 +173,7 @@ contains
       class(ncoord_type), intent(in) :: self
       !> Molecular structure data
       type(structure_type), intent(in) :: mol
-      !> CSR list for neighbourlist-based CN evaluation
+      !> CSR list for neighborlist-based CN evaluation
       type(csr_list), intent(in), optional :: list
       !> Error function coordination number.
       real(wp), intent(out) :: cn(:)
@@ -289,7 +299,7 @@ contains
 
    end subroutine ncoord
 
-   !> Evaluates coordination numbers using a CSR neighbour list
+   !> Evaluates coordination numbers using a CSR neighborlist
    subroutine ncoord_list(self, mol, trans, cn, list)
       !> Coordination number container
       class(ncoord_type), intent(in) :: self
@@ -299,11 +309,11 @@ contains
       real(wp), intent(in) :: trans(:, :)
       !> Error function coordination number.
       real(wp), intent(out) :: cn(:)
-      !> CSR list for neighbourlist-based CN evaluation
+      !> CSR list for neighborlist-based CN evaluation
       type(csr_list), intent(in) :: list
 
-      integer :: iat, jat, izp, jzp, itr, itrst, itrfin
-      integer(i8) :: kat
+      integer :: iat, jat, izp, jzp, itr
+      integer(i8) :: kat, img, imgst, imgfin
       real(wp) :: r2, r1, rij(3), countf, cutoff2, den
       logical :: trlist, half
       real(wp), allocatable :: lattr(:, :)
@@ -324,7 +334,7 @@ contains
 
       !$omp parallel default(none) &
       !$omp shared(self, mol, list, lattr, cutoff2, cn, trlist, half) &
-      !$omp private(jat, kat, itr, itrst, itrfin, izp, jzp, r2, rij, r1, den) &
+      !$omp private(jat, kat, itr, img, imgst, imgfin, izp, jzp, r2, rij, r1, den) &
       !$omp private(countf, cn_local)
       allocate(cn_local, source=cn)
       !$omp do schedule(runtime)
@@ -335,28 +345,35 @@ contains
             jzp = mol%id(jat)
             den = self%get_en_factor(izp, jzp)
 
-            itrst = 1
-            itrfin = size(lattr, dim=2)
             if (trlist) then
-               itrst = list%nltr(kat)
-               itrfin = itrst
+               imgst = list%inltr(kat)
+               imgfin = list%inltr(kat + 1) - 1
+            else
+               imgst = 1
+               imgfin = size(lattr, dim=2)
             end if
 
-            do itr = itrst, itrfin
+            ! Sum over all images, the atoms are updated once for each pair
+            countf = 0.0_wp
+            do img = imgst, imgfin
+               if (trlist) then
+                  itr = list%nltr(img)
+               else
+                  itr = int(img)
+               end if
                rij = mol%xyz(:, iat) - (mol%xyz(:, jat) + lattr(:, itr))
                r2 = sum(rij**2)
                if (r2 > cutoff2 .or. r2 < 1.0e-12_wp) cycle
                r1 = sqrt(r2)
 
-               countf = den * self%ncoord_count(izp, jzp, r1)
-
-               cn_local(iat) = cn_local(iat) + countf
-               ! Upper triangular list, add the mirrored contribution to atom j
-               if (half .and. iat /= jat) then
-                  cn_local(jat) = cn_local(jat) + countf * self%directed_factor
-               end if
-
+               countf = countf + den * self%ncoord_count(izp, jzp, r1)
             end do
+
+            cn_local(iat) = cn_local(iat) + countf
+            ! Upper triangular list, add the mirrored contribution to atom j
+            if (half .and. iat /= jat) then
+               cn_local(jat) = cn_local(jat) + countf * self%directed_factor
+            end if
          end do
       end do
       !$omp end do
@@ -464,7 +481,7 @@ contains
 
    end subroutine ncoord_d
 
-   !> Evaluates coordination numbers and derivatives using a CSR neighbour list
+   !> Evaluates coordination numbers and derivatives using a CSR neighborlist
    subroutine ncoord_d_list(self, mol, trans, cn, dcndrlist, dcndL, list)
       !> Coordination number container
       class(ncoord_type), intent(in) :: self
@@ -478,12 +495,13 @@ contains
       real(wp), intent(out) :: dcndrlist(:, :)
       !> Derivative of the CN with respect to strain deformations.
       real(wp), intent(out) :: dcndL(:, :, :)
-      !> CSR list for neighbourlist-based CN evaluation
+      !> CSR list for neighborlist-based CN evaluation
       type(csr_list), intent(in) :: list
 
-      integer :: iat, jat, izp, jzp, itr, itrst, itrfin
-      integer(i8) :: kat
+      integer :: iat, jat, izp, jzp, itr
+      integer(i8) :: kat, img, imgst, imgfin
       real(wp) :: r2, r1, rij(3), countf, countd(3), sigma(3, 3), cutoff2, den
+      real(wp) :: dcount(3)
       logical :: trlist, half
       real(wp), allocatable :: lattr(:, :)
 
@@ -496,7 +514,7 @@ contains
       half = .not. list%complete
       trlist = allocated(list%nltr)
 
-      ! Periodic lists store every image as its own entry, indexing the list translations
+      ! Periodic lists store the images of each pair, indexing the list translations
       if (trlist) then
          lattr = list%trans
       else
@@ -506,8 +524,8 @@ contains
       !$omp parallel default(none) &
       !$omp shared(self, mol, list, lattr, cutoff2, cn, dcndrlist, dcndL) &
       !$omp shared(trlist, half) &
-      !$omp private(iat, jat, kat, itr, itrst, itrfin, izp, jzp, r2, rij, r1) &
-      !$omp private(den, countf, countd, sigma) &
+      !$omp private(iat, jat, kat, itr, img, imgst, imgfin, izp, jzp, r2, rij, r1) &
+      !$omp private(den, countf, countd, dcount, sigma) &
       !$omp private(cn_local, dcndrdiag_local, dcndL_local)
       allocate(cn_local, source=cn)
       allocate(dcndrdiag_local(3, mol%nat), source=0.0_wp)
@@ -516,48 +534,60 @@ contains
       do iat = 1, mol%nat
          izp = mol%id(iat)
          do kat = list%inl(iat), list%inl(iat + 1) - 1
-            dcndrlist(:, kat) = 0.0_wp
             jat = list%nlat(kat)
             jzp = mol%id(jat)
             den = self%get_en_factor(izp, jzp)
 
-            itrst = 1
-            itrfin = size(lattr, dim=2)
             if (trlist) then
-               itrst = list%nltr(kat)
-               itrfin = itrst
+               imgst = list%inltr(kat)
+               imgfin = list%inltr(kat + 1) - 1
+            else
+               imgst = 1
+               imgfin = size(lattr, dim=2)
             end if
 
-            do itr = itrst, itrfin
+            ! Sum over all images, the atoms are updated once for each pair
+            countf = 0.0_wp
+            countd(:) = 0.0_wp
+            sigma(:, :) = 0.0_wp
+            do img = imgst, imgfin
+               if (trlist) then
+                  itr = list%nltr(img)
+               else
+                  itr = int(img)
+               end if
                rij = mol%xyz(:, iat) - (mol%xyz(:, jat) + lattr(:, itr))
                r2 = sum(rij**2)
                if (r2 > cutoff2 .or. r2 < 1.0e-12_wp) cycle
                r1 = sqrt(r2)
 
-               countf = den * self%ncoord_count(izp, jzp, r1)
-               countd = (den * self%ncoord_dcount(izp, jzp, r1) / r1) * rij
-               sigma = outerprod(rij, countd)
-
-               cn_local(iat) = cn_local(iat) + countf
-               dcndL_local(:, :, iat) = dcndL_local(:, :, iat) + sigma
-
-               ! Self-images move rigidly with the atom, no Cartesian derivative
-               if (iat == jat) cycle
-
-               ! Derivatives of CN(j) and CN(i) with respect to the position of atom i
-               dcndrlist(:, kat) = dcndrlist(:, kat) + countd * self%directed_factor
-               dcndrdiag_local(:, iat) = dcndrdiag_local(:, iat) + countd
-
-               ! Upper triangular list, add the mirrored contributions to atom j
-               if (half) then
-                  cn_local(jat) = cn_local(jat) + countf * self%directed_factor
-                  dcndL_local(:, :, jat) = dcndL_local(:, :, jat) &
-                     & + sigma * self%directed_factor
-                  dcndrdiag_local(:, jat) = dcndrdiag_local(:, jat) &
-                     & - countd * self%directed_factor
-               end if
-
+               dcount(:) = (den * self%ncoord_dcount(izp, jzp, r1) / r1) * rij
+               countf = countf + den * self%ncoord_count(izp, jzp, r1)
+               countd(:) = countd + dcount
+               sigma(:, :) = sigma + outerprod(rij, dcount)
             end do
+
+            cn_local(iat) = cn_local(iat) + countf
+            dcndL_local(:, :, iat) = dcndL_local(:, :, iat) + sigma
+
+            ! Self-images move rigidly with the atom, no Cartesian derivative
+            if (iat == jat) then
+               dcndrlist(:, kat) = 0.0_wp
+               cycle
+            end if
+
+            ! Derivatives of CN(j) and CN(i) with respect to the position of atom i
+            dcndrlist(:, kat) = countd * self%directed_factor
+            dcndrdiag_local(:, iat) = dcndrdiag_local(:, iat) + countd
+
+            ! Upper triangular list, add the mirrored contributions to atom j
+            if (half) then
+               cn_local(jat) = cn_local(jat) + countf * self%directed_factor
+               dcndL_local(:, :, jat) = dcndL_local(:, :, jat) &
+                  & + sigma * self%directed_factor
+               dcndrdiag_local(:, jat) = dcndrdiag_local(:, jat) &
+                  & - countd * self%directed_factor
+            end if
          end do
       end do
       !$omp end do
@@ -662,7 +692,7 @@ contains
       !$omp end parallel
    end subroutine add_coordination_number_derivs
 
-   !> Adds coordination number derivatives using a CSR neighbour list
+   !> Adds coordination number derivatives using a CSR neighborlist
    subroutine add_coordination_number_derivs_list(self, mol, trans, dEdcn, gradient, &
       & sigma, list)
 
@@ -684,13 +714,13 @@ contains
       !> Derivative of the CN with respect to strain deformations
       real(wp), intent(inout) :: sigma(:, :)
 
-      !> CSR list for neighbourlist-based CN evaluation
+      !> CSR list for neighborlist-based CN evaluation
       type(csr_list), intent(in) :: list
 
-      integer :: iat, jat, izp, jzp, itr, itrst, itrfin
-      integer(i8) :: kat
+      integer :: iat, jat, izp, jzp, itr
+      integer(i8) :: kat, img, imgst, imgfin
       logical :: trlist, half
-      real(wp) :: r2, r1, rij(3), countd(3), ds(3, 3), cutoff2, den
+      real(wp) :: r2, r1, rij(3), dcount(3), countd(3), ds(3, 3), cutoff2, den
       real(wp) :: idamp, jdamp, dEdcnij, dEdcns
       real(wp), allocatable :: cn(:), lattr(:, :)
 
@@ -716,9 +746,9 @@ contains
       !$omp parallel default(none) &
       !$omp shared(self, mol, list, lattr, cutoff2, dEdcn, gradient, sigma, cn) &
       !$omp shared(trlist, half) &
-      !$omp private(iat, jat, kat, itr, itrst, itrfin, izp, jzp, r2, rij, r1) &
-      !$omp private(countd, ds, den, gradient_local, sigma_local, idamp, jdamp) &
-      !$omp private(dEdcnij, dEdcns)
+      !$omp private(iat, jat, kat, itr, img, imgst, imgfin, izp, jzp, r2, rij, r1) &
+      !$omp private(dcount, countd, ds, den, gradient_local, sigma_local) &
+      !$omp private(idamp, jdamp, dEdcnij, dEdcns)
       allocate(gradient_local(size(gradient, 1), size(gradient, 2)), source=0.0_wp)
       allocate(sigma_local(size(sigma, 1), size(sigma, 2)), source=0.0_wp)
       !$omp do schedule(runtime)
@@ -745,31 +775,42 @@ contains
                dEdcns = dEdcn(iat) * idamp
             end if
 
-            itrst = 1
-            itrfin = size(lattr, dim=2)
             if (trlist) then
-               itrst = list%nltr(kat)
-               itrfin = itrst
+               imgst = list%inltr(kat)
+               imgfin = list%inltr(kat + 1) - 1
+            else
+               imgst = 1
+               imgfin = size(lattr, dim=2)
             end if
 
-            do itr = itrst, itrfin
+            ! Sum over all images, the atoms are updated once for each pair
+            countd(:) = 0.0_wp
+            ds(:, :) = 0.0_wp
+            do img = imgst, imgfin
+               if (trlist) then
+                  itr = list%nltr(img)
+               else
+                  itr = int(img)
+               end if
                rij = mol%xyz(:, iat) - (mol%xyz(:, jat) + lattr(:, itr))
                r2 = sum(rij**2)
                if (r2 > cutoff2 .or. r2 < 1.0e-12_wp) cycle
                r1 = sqrt(r2)
 
-               countd = (den * self%ncoord_dcount(izp, jzp, r1) / r1) * rij
-
-               ds = outerprod(rij, countd)
-               sigma_local(:, :) = sigma_local(:, :) + ds * dEdcns
-
-               if (iat == jat) cycle
-
-               gradient_local(:, iat) = gradient_local(:, iat) + countd * dEdcnij
-               if (half) then
-                  gradient_local(:, jat) = gradient_local(:, jat) - countd * dEdcnij
-               end if
+               dcount(:) = (den * self%ncoord_dcount(izp, jzp, r1) / r1) * rij
+               countd(:) = countd + dcount
+               ds(:, :) = ds + outerprod(rij, dcount)
             end do
+
+            sigma_local(:, :) = sigma_local(:, :) + ds * dEdcns
+
+            ! Self-images move rigidly with the atom, no Cartesian derivative
+            if (iat == jat) cycle
+
+            gradient_local(:, iat) = gradient_local(:, iat) + countd * dEdcnij
+            if (half) then
+               gradient_local(:, jat) = gradient_local(:, jat) - countd * dEdcnij
+            end if
          end do
       end do
       !$omp end do
@@ -905,7 +946,7 @@ contains
    end subroutine add_coordination_number_hessian
 
    !> Add dE/dCN contracted with the Cartesian Hessian of the
-   !> coordination numbers using the CSR-based neighbour list,
+   !> coordination numbers using the CSR-based neighborlist,
    !> including the smooth CN cutoff if enabled.
    subroutine add_coordination_number_hessian_list(self, mol, trans, dEdcn, hessian, list)
 
@@ -924,11 +965,11 @@ contains
       !> Cartesian Hessian in flattened (3*nat, 3*nat) representation
       real(wp), intent(inout) :: hessian(:, :)
 
-      !> CSR list for neighbourlist-based CN evaluation
+      !> CSR list for neighborlist-based CN evaluation
       type(csr_list), intent(in) :: list
 
-      integer :: iat, jat, izp, jzp, itr, itrst, itrfin
-      integer(i8) :: kat
+      integer :: iat, jat, izp, jzp, itr
+      integer(i8) :: kat, img, imgst, imgfin
       integer :: ic, jc, ii, jj
       logical :: trlist, half
       real(wp) :: r2, r1, rij(3), cutoff2, den, dEdcnij
@@ -972,7 +1013,7 @@ contains
 
       !$omp parallel default(none) &
       !$omp shared(self, mol, lattr, cn, cutoff2, dEdcn, hessian, list, trlist, half) &
-      !$omp private(iat, jat, kat, izp, jzp, itr, itrst, itrfin, ic, jc, ii, jj, &
+      !$omp private(iat, jat, kat, izp, jzp, itr, img, imgst, imgfin, ic, jc, ii, jj, &
       !$omp& r2, r1, rij, den, dEdcnij, countd, countd2, box, pair_box, &
       !$omp& diagonal_local, idamp, jdamp)
       allocate(diagonal_local(3, 3, mol%nat), source=0.0_wp)
@@ -996,15 +1037,21 @@ contains
 
             dEdcnij = dEdcn(iat)*idamp + dEdcn(jat)*self%directed_factor*jdamp
 
-            itrst = 1
-            itrfin = size(lattr, dim=2)
             if (trlist) then
-               itrst = list%nltr(kat)
-               itrfin = itrst
+               imgst = list%inltr(kat)
+               imgfin = list%inltr(kat + 1) - 1
+            else
+               imgst = 1
+               imgfin = size(lattr, dim=2)
             end if
 
             pair_box(:, :) = 0.0_wp
-            do itr = itrst, itrfin
+            do img = imgst, imgfin
+               if (trlist) then
+                  itr = list%nltr(img)
+               else
+                  itr = int(img)
+               end if
                rij = mol%xyz(:, iat) - (mol%xyz(:, jat) + lattr(:, itr))
                r2 = sum(rij**2)
                if (r2 > cutoff2 .or. r2 < 1.0e-12_wp) cycle

@@ -24,19 +24,35 @@
 !>   | 5 | x | x |   | x |   |   |
 !>   | 6 |   | x | x | x |   |   |
 !>
-!> is stored in two compressed arrays: `nlat` identifying the neighboring atom
-!> and `nltr` tracking its cell index. The index array `inl` maps the atomic
-!> index to the offset of its row.
+!> is stored in compressed sparse row format: `nlat` identifies the neighboring
+!> atom and the index array `inl` maps the atomic index to the offset of its row.
 !>
 !> ```
 !> inl   =     1,       4,          8,      11,         15,      18,     21
 !> nlat  =     2, 4, 5, 1, 3, 5, 6, 2, 4, 6, 1, 3, 5, 6, 1, 2, 4, 2, 3, 4
-!> nltr  =     1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1
 !> ```
 !>
-!> The first element of a row (`nlat(inl(i))`, `nltr(inl(i))`) is the diagonal
-!> entry of the atom itself, which is always present. Either the full matrix
+!> Every atom pair of the central cell is stored once, also in periodic systems,
+!> so that the list is the sparsity pattern of an nat x nat matrix. The periodic
+!> images of the pairs form a second-level list: the translations of the pair
+!> `nlat(kat)` are `trans(:, nltr(itr))` with `itr` from `inltr(kat)` to
+!> `inltr(kat+1)-1`. Each of them places an image of the neighbor at
+!> `xyz(:, nlat(kat)) + trans(:, nltr(itr))` within the cutoff.
+!>
+!> ```
+!> do kat = inl(iat), inl(iat+1) - 1
+!>    jat = nlat(kat)
+!>    do itr = inltr(kat), inltr(kat+1) - 1
+!>       vec = xyz(:, iat) - xyz(:, jat) - trans(:, nltr(itr))
+!> ```
+!>
+!> The first element of a row (`nlat(inl(i))`) is the diagonal entry of the atom
+!> itself, which is always present. Its images are the periodic images of the
+!> atom, excluding the atom itself, and can be empty. Either the full matrix
 !> (complete mode) or only its upper triangular part is stored.
+!>
+!> With a Wigner-Seitz cell the second-level list holds the nearest images of
+!> each pair and is stored in the Wigner-Seitz cell instead.
 !>
 !> The slice `nlat(inl(i):inl(i+1)-1)` can be handed to standard CSR libraries
 !> (MKL, cuSPARSE) directly.
@@ -49,7 +65,7 @@
 !>
 !> References:
 !>
-!> Verlet neighbor list:
+!> Verlet neighborlist:
 !>
 !> L. Verlet,
 !> *Phys. Rev.*, **1967**, 159, 98.
@@ -68,7 +84,6 @@
 !> DOI: [10.1016/j.cpc.2004.04.004](https://doi.org/10.1016/j.cpc.2004.04.004)
 
 module mctc_csrlist_type
-   use, intrinsic :: iso_fortran_env, only : error_unit
    use mctc_cutoff, only : get_lattice_points, get_periodic_axes
    use mctc_env, only : wp, i8, error_type, fatal_error
    use mctc_io, only : structure_type
@@ -80,18 +95,13 @@ module mctc_csrlist_type
 
    public :: csr_list, new_csr_list, compute_grid, get_linked_cell, grid_type
 
-   interface new_csr_list
-      module procedure :: new_csr_list
-      module procedure :: new_csr_list_legacy
-   end interface new_csr_list
-
    !> Neighborlist in CSR format
    type :: csr_list
 
       !> Realspace cutoff for neighborlist generation
       real(wp), allocatable :: cutoff
 
-      !> Complete asymmetric neighbor list flag
+      !> Complete asymmetric neighborlist flag
       logical :: complete
 
       !> Offset index in the neighbor map
@@ -100,10 +110,15 @@ module mctc_csrlist_type
       !> Index of the neighboring atom
       integer, allocatable :: nlat(:)
 
-      !> Cell index of the neighboring atom
+      !> Offset index of each neighbor in the translation map, only allocated for
+      !> periodic systems without Wigner-Seitz cell
+      integer(i8), allocatable :: inltr(:)
+
+      !> Indices of the lattice translations of each neighbor, only allocated for
+      !> periodic systems without Wigner-Seitz cell
       integer, allocatable :: nltr(:)
 
-      !> Lattice translation vector
+      !> Lattice translation vectors
       real(wp), allocatable :: trans(:, :)
    end type csr_list
 
@@ -123,8 +138,11 @@ module mctc_csrlist_type
       !> Periodic boundaries flag of each grid direction
       logical :: pbc(3) = .false.
 
-      !> If true, every neighboring linked cell is a periodic unit cell, i.e.,
-      !> its lattice translation follows directly from the PBCs
+      !> Periodic directions with at least 3 linked cells, along which the lattice
+      !> shift of a neighboring linked cell follows directly from the PBCs
+      logical :: direct(3) = .false.
+
+      !> If true, every neighboring linked cell has at most one translation
       logical :: single = .false.
 
       !> Stencil offsets of the cells scanned for each cell
@@ -139,9 +157,15 @@ module mctc_csrlist_type
       !> Cell-ordered coordinates, kept as separate streams for vectorisation
       real(wp), allocatable :: x(:), y(:), z(:)
 
-      !> Index of the lattice translation for each pbc shift in
-      !> {-1,0,1}^3, zero if no translation vector matches that image
-      integer :: trmap(-1:1, -1:1, -1:1) = 0
+      !> Indices of the lattice translations, grouped by their pbc shift
+      integer, allocatable :: trlist(:)
+
+      !> First entry in `trlist` for each pbc shift in {-1,0,1}^3, the shift
+      !> is zero along all directions without direct lookup
+      integer :: trst(-1:1, -1:1, -1:1) = 1
+
+      !> Last entry in `trlist` for each pbc shift in {-1,0,1}^3
+      integer :: trfin(-1:1, -1:1, -1:1) = 0
    end type grid_type
 
 
@@ -151,7 +175,7 @@ module mctc_csrlist_type
    !> Default non-periodic translation vector
    real(wp), parameter :: trans_def(3, 1) = 0.0_wp
 
-   !> Default incomplete neighbor-list mode
+   !> Default incomplete neighborlist mode
    logical, parameter :: complete_def = .false.
 
    !> Padding applied to non-periodic cell bounds
@@ -166,7 +190,7 @@ module mctc_csrlist_type
 
 contains
 
-!> Create a neighbor list for a geometry and cutoff
+!> Create a neighborlist for a geometry and cutoff
 subroutine new_csr_list(self, mol, error, wsc, cutoff, trans, complete)
 
    !> Instance of the neighborlist
@@ -203,46 +227,13 @@ subroutine new_csr_list(self, mol, error, wsc, cutoff, trans, complete)
       ! Generate the neighborlist and wsc type objects simultaneously
       call build_list(self, mol, error, wsc)
    else
-      ! Generate the CSR neighbor list for molecular or periodic systems
+      ! Generate the CSR neighborlist for molecular or periodic systems
       call build_list(self, mol, error)
    end if
 
 end subroutine new_csr_list
 
-!> Create a neighbor list for a geometry and cutoff.
-!>
-!> @note Deprecated: pass an explicit `error` argument instead.
-subroutine new_csr_list_legacy(self, mol, wsc, cutoff, trans, complete)
-
-   !> Instance of the neighborlist
-   type(csr_list), intent(out) :: self
-
-   !> Structure type
-   type(structure_type), intent(in) :: mol
-
-   !> Wigner-Seitz cell type, enables the Wigner-Seitz image search
-   type(wignerseitz_cell), intent(out), optional :: wsc
-
-   !> Realspace cutoff for neighborlist generation
-   real(wp), intent(in), optional :: cutoff
-
-   !> Lattice translation vectors for periodic systems
-   real(wp), intent(in), optional :: trans(:, :)
-
-   !> Flag for complete neighborlist generation
-   logical, intent(in), optional :: complete
-
-   type(error_type), allocatable :: error
-
-   call new_csr_list(self, mol, error, wsc, cutoff, trans, complete)
-   if (allocated(error)) then
-      write(error_unit, "(a)") error%message
-      error stop
-   end if
-
-end subroutine new_csr_list_legacy
-
-!> Build the CSR neighbor list for a structure
+!> Build the CSR neighborlist for a structure
 subroutine build_list(self, mol, error, wsc)
 
    !> Instance of the neighborlist
@@ -259,10 +250,10 @@ subroutine build_list(self, mol, error, wsc)
 
    type(grid_type) :: grid
 
-   logical :: periodic, use_wsc, lshift, lmulti
-   integer :: nat, iat, nself, nimg_max, nimg_count
-   integer(i8) :: npair, nimgs
-   real(wp) :: cutoff2, lat_inv(3, 3), cell_w(3), min_xyz(3), zero_vec(3), r2_min, det
+   logical :: periodic, use_wsc, lshift
+   integer :: nat, iat, itr, nself, nimg_max, nimg_count
+   integer(i8) :: npair, nimgs, kat
+   real(wp) :: cutoff2, lat_inv(3, 3), cell_w(3), min_xyz(3), zero_vec(3), r2, det
 
    integer, allocatable :: cnt(:), icnt(:), self_tridx(:)
    integer(i8), allocatable :: tridx(:)
@@ -303,6 +294,7 @@ subroutine build_list(self, mol, error, wsc)
          allocate(wsc%itr_list(1), source=1_i8)
          allocate(wsc%tridx_list(0))
       else if (periodic) then
+         allocate(self%inltr(1), source=1_i8)
          allocate(self%nltr(0))
       end if
       return
@@ -315,84 +307,84 @@ subroutine build_list(self, mol, error, wsc)
    call sort_atoms(mol, grid, lat_inv, min_xyz, cell_w, lshift)
 
    ! 3. Stencil of neighboring linked cells examined around each cell.
-   call build_stencil(grid, lmulti)
-
-   ! For a case where the grid consists of a single cell
-   grid%single = periodic .and. .not. use_wsc .and. .not. lmulti .and. .not. lshift
-   if (grid%single) then
-      ! Fill `trmap` by mapping each translation vector with an integer lattice shift
-      ! in {-1,0,1}^3 set to its index in the translation list
-      call build_shift_map(grid, self%trans, lat_inv)
-      grid%single = grid%trmap(0, 0, 0) > 0
-   end if
+   call build_stencil(grid)
+   ! Translations to examine for each linked cell of the stencil. The lookup
+   ! requires all atoms to be in the primitive cell, and the Wigner-Seitz search
+   ! always compares all images.
+   call build_shift_map(grid, self%trans, lat_inv, &
+      & periodic .and. .not. use_wsc .and. .not. lshift)
 
    ! 4. Resolve diagonal self-images, which are independent of the atom.
    ! An image list with one entry per translation holds all images.
+   allocate(self_tridx(size(self%trans, 2)))
    if (use_wsc) then
-      allocate(self_tridx(size(self%trans, 2)))
       zero_vec = 0.0_wp
-      call find_wsc_pairs(self%trans, zero_vec, nimg_count, self_tridx, r2_min)
-      if (nimg_count > 0 .and. r2_min <= cutoff2) nself = nimg_count
-      nimg_max = nself
-   else
-      allocate(self_tridx(0))
+      call find_wsc_pairs(self%trans, zero_vec, nimg_count, self_tridx, r2)
+      if (nimg_count > 0 .and. r2 <= cutoff2) nself = nimg_count
+   else if (periodic) then
+      do itr = 1, size(self%trans, 2)
+         r2 = sum(self%trans(:, itr)**2)
+         if (r2 > cutoff2 .or. r2 < epsilon(0.0_wp)) cycle
+         nself = nself + 1
+         self_tridx(nself) = itr
+      end do
    end if
+   nimg_max = nself
 
    ! 5. Counting pass, determines the exact size of every CSR array
-   ! and prepares the `inl` array
    allocate(cnt(nat), source=0)
    allocate(icnt(nat), source=0)
-   if (use_wsc) allocate(tridx(nat + 1), source=1_i8)
-   call neighbor_pass(self, grid, .false., cnt, icnt, nself, self_tridx, &
-      & nimg_max, error, tridx, wsc)
+   allocate(tridx(nat + 1), source=1_i8)
+   call neighbor_pass(self, grid, use_wsc, .false., cnt, icnt, tridx, &
+      & self_tridx(:nself), nimg_max, error)
    if (allocated(error)) return
 
-   ! 6. CSR pointer array filling
-   nimgs = 0_i8
-   if (use_wsc) then
-      do iat = 1, nat
-         self%inl(iat + 1) = self%inl(iat) + int(cnt(iat), i8) + 1_i8
-         tridx(iat + 1) = tridx(iat) + int(icnt(iat), i8)
-      end do
-      nimgs = tridx(nat + 1_i8) - 1_i8
-   else
-      do iat = 1, nat
-         self%inl(iat + 1) = self%inl(iat) + int(cnt(iat), i8) + 1_i8
-      end do
-   end if
+   ! 6. Offsets of each atom in the neighbor and the translation map
+   do iat = 1, nat
+      self%inl(iat + 1) = self%inl(iat) + int(cnt(iat), i8) + 1_i8
+      tridx(iat + 1) = tridx(iat) + int(icnt(iat), i8)
+   end do
    npair = self%inl(nat + 1) - 1_i8
+   nimgs = tridx(nat + 1) - 1_i8
 
-   ! 7. Allocate of the CSR arrays
+   ! 7. Allocate the CSR arrays
    allocate(self%nlat(npair))
-   if (use_wsc) then
-      allocate(wsc%nimg_list(npair))
-      allocate(wsc%itr_list(npair + 1))
-      allocate(wsc%tridx_list(max(nimgs, 1_i8)))
-   else if (periodic) then
-      allocate(self%nltr(npair))
+   if (periodic) then
+      allocate(self%inltr(npair + 1))
+      allocate(self%nltr(nimgs))
+      self%inltr(npair + 1) = nimgs + 1_i8
    end if
 
    ! 8. Filling pass
-   call neighbor_pass(self, grid, .true., cnt, icnt, nself, self_tridx, &
-      & nimg_max, error, tridx, wsc)
+   call neighbor_pass(self, grid, use_wsc, .true., cnt, icnt, tridx, &
+      & self_tridx(:nself), nimg_max, error)
    if (allocated(error)) return
 
+   ! 9. The Wigner-Seitz images belong to the Wigner-Seitz cell
    if (use_wsc) then
       wsc%nimg_max = nimg_max
-      wsc%itr_list(npair + 1_i8) = int(nimgs + 1_i8, i8)
+      allocate(wsc%nimg_list(npair))
+      do kat = 1_i8, npair
+         wsc%nimg_list(kat) = int(self%inltr(kat + 1) - self%inltr(kat))
+      end do
+      call move_alloc(self%inltr, wsc%itr_list)
+      call move_alloc(self%nltr, wsc%tridx_list)
    end if
 
 end subroutine build_list
 
 !> Counting and filling pass over all cell pairs
-subroutine neighbor_pass(self, grid, lstore, cnt, icnt, nself, &
-   & self_tridx, nimg_max, error, tridx, wsc)
+subroutine neighbor_pass(self, grid, use_wsc, lstore, cnt, icnt, tridx, &
+   & self_tridx, nimg_max, error)
 
    !> Instance of the neighborlist, filled if lstore is set
    type(csr_list), intent(inout) :: self
 
    !> Cell-sorted linked cell grid
    type(grid_type), intent(in) :: grid
+
+   !> Select the nearest images instead of all images within the cutoff
+   logical, intent(in) :: use_wsc
 
    !> Store the entries instead of counting them
    logical, intent(in) :: lstore
@@ -403,10 +395,10 @@ subroutine neighbor_pass(self, grid, lstore, cnt, icnt, nself, &
    !> Number of images of each atom, including the diagonal entry
    integer, intent(inout) :: icnt(:)
 
-   !> Number of images of the diagonal entry
-   integer, intent(in) :: nself
+   !> Offset of each atom in the translation map, only used when storing
+   integer(i8), intent(in) :: tridx(:)
 
-   !> Image indices of the diagonal entry
+   !> Translation indices of the diagonal entry
    integer, intent(in) :: self_tridx(:)
 
    !> Largest number of images found for a single pair
@@ -415,45 +407,38 @@ subroutine neighbor_pass(self, grid, lstore, cnt, icnt, nself, &
    !> Error message, set if the two passes disagree
    type(error_type), allocatable, intent(out) :: error
 
-   !> Offset of each atom into the image index array, only used when storing
-   integer(i8), intent(in), optional :: tridx(:)
-
-   !> Wigner-Seitz cell type, enables the Wigner-Seitz image search
-   type(wignerseitz_cell), intent(inout), optional :: wsc
-
-   integer :: nsten, ntr, nmax
+   integer :: nsten, nmax, nself
    integer :: ic, shift, ns, jc, lcatidx, lcatidxst, lcatidxfin
    integer :: checkat, checkatst, checkatfin, tr, trst, trfin
-   integer :: iat, jmin, nn, nimgs, nimg_count
-   integer(i8) :: pos, itp
+   integer :: iat, jat, nn, nnst, inn, nimgs, nimg_count
+   integer(i8) :: pos, itp, itpst
    real(wp) :: cutoff2, xi, yi, zi, xit, yit, zit, dx, dy, dz, r2, r2_min, vec(3)
-   logical :: use_wsc, lnltr, complete
-   real(wp), allocatable :: trans(:,:)
+   logical :: lnltr, complete
+   real(wp), allocatable :: trans(:, :)
 
-   integer, allocatable :: jcl(:), itrl(:), tridx_arr(:)
+   integer, allocatable :: jcl(:), itrl(:, :), tridx_arr(:)
 
    nsten = size(grid%off, 2)
+   nself = size(self_tridx)
    cutoff2 = self%cutoff**2
    complete = self%complete
-   use_wsc = present(wsc)
-   allocate(trans, source=self%trans)
-   lnltr = grid%periodic .and. .not. use_wsc
-   ntr = 1
-   if (grid%periodic) ntr = size(self%trans, 2)
+   ! Same order as in the translation lookup, to scan them contiguously
+   trans = self%trans(:, grid%trlist)
+   lnltr = grid%periodic
    nmax = 0
 
    !$omp parallel default(none)&
    !$omp& private(ic, shift, ns, jc, lcatidx, lcatidxst, lcatidxfin) &
    !$omp& private(checkat, checkatst, checkatfin, tr, trst, trfin) &
-   !$omp& private(iat, jmin, nn, nimgs, nimg_count, tridx_arr, pos, itp) &
+   !$omp& private(iat, jat, nn, nnst, inn, nimgs, nimg_count, tridx_arr) &
+   !$omp& private(pos, itp, itpst) &
    !$omp& private(xi, yi, zi, xit, yit, zit, dx, dy, dz, r2, r2_min, vec) &
    !$omp& private(jcl, itrl) &
    !$omp& shared(grid, error, self, lstore, tridx, cnt, icnt, nself, self_tridx) &
-   !$omp& shared(nimg_max, wsc, cutoff2, complete, use_wsc, lnltr) &
-   !$omp& shared(nsten, ntr, trans) &
+   !$omp& shared(cutoff2, complete, use_wsc, lnltr, nsten, trans) &
    !$omp& reduction(max: nmax)
    ! An image list with one entry per translation holds all images of a pair
-   allocate(jcl(nsten), itrl(nsten), tridx_arr(size(trans, 2)))
+   allocate(jcl(nsten), itrl(2, nsten), tridx_arr(size(trans, 2)))
 
    !$omp do schedule(runtime)
    ! Loop over all cells in the grid instead of each individual atom
@@ -472,17 +457,8 @@ subroutine neighbor_pass(self, grid, lstore, cnt, icnt, nself, &
          yi = grid%y(lcatidx)
          zi = grid%z(lcatidx)
 
-         ! Upper triangular (jat > iat) or complete mode.
-         if (complete) then
-            jmin = 1
-         else if (lnltr) then
-            jmin = iat
-         else
-            jmin = iat + 1
-         end if
-
          nn = 0
-         nimgs = 0
+         nimgs = nself
          pos = 0_i8
          itp = 0_i8
 
@@ -490,74 +466,39 @@ subroutine neighbor_pass(self, grid, lstore, cnt, icnt, nself, &
          if (lstore) then
             pos = self%inl(iat)
             self%nlat(pos) = iat
-            if (lnltr) self%nltr(pos) = 1
-            if (use_wsc) then
+            if (lnltr) then
                itp = tridx(iat)
-               wsc%nimg_list(pos) = nself
-               wsc%itr_list(pos) = itp
-               if (nself > 0) then
-                  wsc%tridx_list(itp:itp + nself - 1) = self_tridx(1:nself)
-                  itp = itp + nself
-               end if
+               self%inltr(pos) = itp
+               self%nltr(itp:itp + nself - 1) = self_tridx
             end if
          end if
 
-         ! D. Examine the neighboring linked cells
+         ! D. Examine the neighboring linked cells. Every linked cell is visited
+         ! once, all images of a pair are found together.
          do shift = 1, ns
             jc = jcl(shift)
             checkatst = grid%start(jc)
             checkatfin = grid%start(jc + 1) - 1
             if (checkatfin < checkatst) cycle
 
-            ! Check only required sorted atoms in the linked cell
-            ! based on the upper triangular condition
-            if (jmin > 1) then
-               checkatst = lower_bound(grid%cellatidx, checkatst, checkatfin, jmin)
+            ! Atoms are sorted within a linked cell, the upper triangular mode
+            ! only requires those with a larger index
+            if (.not. complete) then
+               checkatst = lower_bound(grid%cellatidx, checkatst, checkatfin, iat + 1)
                if (checkatst > checkatfin) cycle
             end if
 
-            ! E. Interatomic distances examination
-            ! Check the wsc translation images (if requested)
-            if (use_wsc) then
-               do checkat = checkatst, checkatfin
-                  if (grid%cellatidx(checkat) == iat) cycle
-                  vec(1) = xi - grid%x(checkat)
-                  vec(2) = yi - grid%y(checkat)
-                  vec(3) = zi - grid%z(checkat)
-                  call find_wsc_pairs(trans, vec, nimg_count, tridx_arr, r2_min)
-                  if (nimg_count <= 0 .or. r2_min > cutoff2) cycle
-                  nn = nn + 1
-                  nmax = max(nmax, nimg_count)
-                  if (lstore) then
-                     self%nlat(pos + nn) = grid%cellatidx(checkat)
-                     wsc%nimg_list(pos + nn) = nimg_count
-                     wsc%itr_list(pos + nn) = itp
-                     wsc%tridx_list(itp:itp + nimg_count - 1) = &
-                        & tridx_arr(1:nimg_count)
-                     itp = itp + nimg_count
-                  else
-                     nimgs = nimgs + nimg_count
-                  end if
-               end do
-               ! Finish current cell check if the wsc is present
-               cycle
-            end if
+            ! Translations to examine for the atoms of the linked cell
+            trst = itrl(1, shift)
+            trfin = itrl(2, shift)
 
-            ! Shift reference position per translation
-            if (itrl(shift) > 0) then
-               trst = itrl(shift)
-               trfin = itrl(shift)
-            else
-               trst = 1
-               trfin = ntr
-            end if
-
-            ! Examine interatomic distances for the current translation
-            ! Performs only if the wsc is not used
-            do tr = trst, trfin
-               xit = xi - trans(1, tr)
-               yit = yi - trans(2, tr)
-               zit = zi - trans(3, tr)
+            ! E. Examine the interatomic distances, a single translation gives
+            ! at most one image of each atom
+            if (.not. lnltr .or. grid%single) then
+               xit = xi - trans(1, trst)
+               yit = yi - trans(2, trst)
+               zit = zi - trans(3, trst)
+               nnst = nn
                do checkat = checkatst, checkatfin
                   dx = xit - grid%x(checkat)
                   dy = yit - grid%y(checkat)
@@ -565,30 +506,78 @@ subroutine neighbor_pass(self, grid, lstore, cnt, icnt, nself, &
                   r2 = dx*dx + dy*dy + dz*dz
                   if (r2 > cutoff2 .or. r2 < epsilon(0.0_wp)) cycle
                   nn = nn + 1
-                  if (lstore) then
-                     self%nlat(pos + nn) = grid%cellatidx(checkat)
-                     if (lnltr) self%nltr(pos + nn) = tr
-                  end if
+                  if (lstore) self%nlat(pos + nn) = grid%cellatidx(checkat)
                end do
+               if (lstore .and. lnltr) then
+                  itpst = itp + nimgs - nnst - 1
+                  do inn = nnst + 1, nn
+                     self%inltr(pos + inn) = itpst + inn
+                     self%nltr(itpst + inn) = grid%trlist(trst)
+                  end do
+               end if
+               nimgs = nimgs + nn - nnst
+               if (nn > nnst) nmax = max(nmax, 1)
+               cycle
+            end if
+
+            ! Collect all images of each atom in the linked cell
+            do checkat = checkatst, checkatfin
+               jat = grid%cellatidx(checkat)
+               if (jat == iat) cycle
+
+               nimg_count = 0
+               if (use_wsc) then
+                  vec(1) = xi - grid%x(checkat)
+                  vec(2) = yi - grid%y(checkat)
+                  vec(3) = zi - grid%z(checkat)
+                  call find_wsc_pairs(trans, vec, nimg_count, tridx_arr, r2_min)
+                  if (r2_min > cutoff2) cycle
+               else
+                  xit = xi - grid%x(checkat)
+                  yit = yi - grid%y(checkat)
+                  zit = zi - grid%z(checkat)
+                  do tr = trst, trfin
+                     dx = xit - trans(1, tr)
+                     dy = yit - trans(2, tr)
+                     dz = zit - trans(3, tr)
+                     r2 = dx*dx + dy*dy + dz*dz
+                     if (r2 > cutoff2 .or. r2 < epsilon(0.0_wp)) cycle
+                     nimg_count = nimg_count + 1
+                     tridx_arr(nimg_count) = tr
+                  end do
+               end if
+               if (nimg_count <= 0) cycle
+
+               nn = nn + 1
+               nmax = max(nmax, nimg_count)
+               if (lstore) then
+                  self%nlat(pos + nn) = jat
+                  if (lnltr) then
+                     self%inltr(pos + nn) = itp + nimgs
+                     self%nltr(itp + nimgs:itp + nimgs + nimg_count - 1) = &
+                        & grid%trlist(tridx_arr(1:nimg_count))
+                  end if
+               end if
+               nimgs = nimgs + nimg_count
             end do
          end do
 
          if (lstore) then
             ! Check that the number of neighbors matches the expected count
-            if (nn /= self%inl(iat + 1) - self%inl(iat) - 1_i8) then
+            if (nn /= cnt(iat) .or. nimgs /= icnt(iat)) then
                call fatal_error(error, "[Fatal] counting and filling pass of "// &
-                  & "the neighbor list disagree")
+                  & "the neighborlist disagree")
                exit
             end if
          else
             cnt(iat) = nn
-            ! Check that the neighbor count is non-negative
-            if (cnt(iat) < 0) then
-               call fatal_error(error, "[Fatal] neighbor list of a single atom "// &
+            icnt(iat) = nimgs
+            ! Check that the neighbor counts are non-negative
+            if (cnt(iat) < 0 .or. icnt(iat) < 0) then
+               call fatal_error(error, "[Fatal] neighborlist of a single atom "// &
                   & "exceeds the addressable range of the CSR index arrays")
                exit
             end if
-            if (use_wsc) icnt(iat) = nimgs + nself
          end if
       end do
    end do
@@ -613,13 +602,13 @@ pure subroutine resolve_stencil(grid, ic, jcl, itrl, ns)
    !> Indices of the cells to scan
    integer, intent(out) :: jcl(:)
 
-   !> Translation index of each cell, zero if unresolved
-   integer, intent(out) :: itrl(:)
+   !> First and last entry in the grouped translations of each cell
+   integer, intent(out) :: itrl(:, :)
 
    !> Number of cells to scan
    integer, intent(out) :: ns
 
-   integer :: nx, ny, nxy, d, shift, itr, icell(3), jcell(3), pshift(3)
+   integer :: nx, ny, nxy, d, shift, trst, trfin, icell(3), jcell(3), pshift(3)
    logical :: inside
 
    nx = grid%n_xyz(1)
@@ -639,6 +628,7 @@ pure subroutine resolve_stencil(grid, ic, jcl, itrl, ns)
          if (grid%pbc(d)) then
             call get_translation_index(icell(d) + grid%off(d, shift), grid%n_xyz(d), &
                & jcell(d), pshift(d))
+            if (.not. grid%direct(d)) pshift(d) = 0
          else
             jcell(d) = icell(d) + grid%off(d, shift)
             inside = inside .and. jcell(d) >= 1 .and. jcell(d) <= grid%n_xyz(d)
@@ -646,16 +636,14 @@ pure subroutine resolve_stencil(grid, ic, jcl, itrl, ns)
       end do
       if (.not. inside) cycle
 
-      itr = 0
-      if (grid%single) then
-         itr = grid%trmap(pshift(1), pshift(2), pshift(3))
-         ! A shift without a matching translation cannot contribute
-         if (itr == 0) cycle
-      end if
+      ! A shift without a matching translation cannot contribute
+      trst = grid%trst(pshift(1), pshift(2), pshift(3))
+      trfin = grid%trfin(pshift(1), pshift(2), pshift(3))
+      if (trfin < trst) cycle
 
       ns = ns + 1
       jcl(ns) = jcell(1) + nx*(jcell(2) - 1) + nxy*(jcell(3) - 1)
-      itrl(ns) = itr
+      itrl(:, ns) = [trst, trfin]
    end do
 
 end subroutine resolve_stencil
@@ -837,25 +825,22 @@ end subroutine sort_atoms
 
 !> Build the offsets of the neighboring linked cells: the 27 adjacent cells, or
 !> all linked cells along periodic directions with fewer than 3 linked cells
-subroutine build_stencil(grid, lmulti)
+subroutine build_stencil(grid)
 
    !> Cell-sorted linked cell grid
    type(grid_type), intent(inout) :: grid
-
-   !> Cells are visited as several periodic images of each other
-   logical, intent(out) :: lmulti
 
    integer :: lo(3), hi(3)
    integer :: dim, di, dj, dk, nsten
    integer, allocatable :: off(:, :)
 
-   lmulti = .false.
+   grid%direct(:) = grid%pbc .and. grid%n_xyz >= 3
 
    do dim = 1, 3
-      if (grid%pbc(dim) .and. grid%n_xyz(dim) < 3) then
+      if (grid%pbc(dim) .and. .not. grid%direct(dim)) then
+         ! Linked cells are several periodic images of each other
          lo(dim) = 0
          hi(dim) = grid%n_xyz(dim) - 1
-         lmulti = .true.
       else
          lo(dim) = -1
          hi(dim) = 1
@@ -877,8 +862,11 @@ subroutine build_stencil(grid, lmulti)
 
 end subroutine build_stencil
 
-!> Map the integer lattice shift of a cyclic cell to its translation index
-subroutine build_shift_map(grid, trans, lat_inv)
+!> Group the translations by their integer lattice shift along the directions
+!> with direct lookup. Neighboring linked cells along these directions only
+!> require the translations of a single shift, while all translations are kept
+!> along the other periodic directions.
+subroutine build_shift_map(grid, trans, lat_inv, lookup)
 
    !> Cell-sorted linked cell grid
    type(grid_type), intent(inout) :: grid
@@ -889,24 +877,64 @@ subroutine build_shift_map(grid, trans, lat_inv)
    !> Inverse of the lattice matrix
    real(wp), intent(in) :: lat_inv(3, 3)
 
-   integer :: itr, ishift(3)
-   real(wp) :: rshift(3)
+   !> Allow the lookup, otherwise all translations are kept for every shift
+   logical, intent(in) :: lookup
 
-   grid%trmap = 0
-   do itr = 1, size(trans, 2)
-      rshift = matmul(lat_inv, trans(:, itr))
-      ishift = nint(rshift)
-      if (any(abs(ishift) > 1)) cycle
-      if (maxval(abs(rshift - ishift)) > shift_tol) cycle
-      grid%trmap(ishift(1), ishift(2), ishift(3)) = itr
+   integer :: itr, ntr, i, j, k
+   integer, allocatable :: ishift(:, :)
+   real(wp) :: rshift(3)
+   logical :: valid
+
+   ! Without lookup every linked cell examines all translations
+   grid%single = .false.
+   grid%trlist = [(itr, itr = 1, size(trans, 2))]
+   grid%trst = 1
+   grid%trfin = size(trans, 2)
+
+   valid = lookup .and. any(grid%direct)
+   if (valid) then
+      allocate(ishift(3, size(trans, 2)))
+      do itr = 1, size(trans, 2)
+         rshift = matmul(lat_inv, trans(:, itr))
+         ishift(:, itr) = nint(rshift)
+         ! Only integer shifts along the periodic directions can be looked up
+         valid = valid .and. all(abs(rshift - ishift(:, itr)) <= shift_tol) &
+            & .and. all(grid%pbc .or. ishift(:, itr) == 0)
+         where (.not. grid%direct) ishift(:, itr) = 0
+      end do
+   end if
+
+   if (.not. valid) then
+      grid%direct(:) = .false.
+      return
+   end if
+
+   ! Shifts beyond the adjacent cells are outside the cutoff and left out
+   ntr = 0
+   do k = -1, 1
+      do j = -1, 1
+         do i = -1, 1
+            grid%trst(i, j, k) = ntr + 1
+            do itr = 1, size(trans, 2)
+               if (any(ishift(:, itr) /= [i, j, k])) cycle
+               ntr = ntr + 1
+               grid%trlist(ntr) = itr
+            end do
+            grid%trfin(i, j, k) = ntr
+         end do
+      end do
    end do
+   grid%trlist = grid%trlist(:ntr)
+
+   grid%single = all(grid%direct .or. .not. grid%pbc) &
+      & .and. all(grid%trfin <= grid%trst)
 
 end subroutine build_shift_map
 
 !> Computes linked cell grid
 subroutine compute_grid(mol, cutoff, grid, det, lat_inv, cell_w, origin)
 
-   !> Stucture type
+   !> Structure type
    type(structure_type), intent(in) :: mol
 
    !> Interaction cutoff radius
@@ -915,10 +943,10 @@ subroutine compute_grid(mol, cutoff, grid, det, lat_inv, cell_w, origin)
    !> Linked cell grid type
    type(grid_type), intent(out) :: grid
 
-   !> Determinant (Volume) of the lattice
+   !> Determinant (Volume) of the grid basis
    real(wp), intent(out) :: det
 
-   !> Inverse of the lattice matrix, zero for a molecular system
+   !> Inverse of the grid basis, zero for a molecular system
    real(wp), intent(out), optional :: lat_inv(3, 3)
 
    !> Perpendicular width of each grid cell
@@ -927,20 +955,21 @@ subroutine compute_grid(mol, cutoff, grid, det, lat_inv, cell_w, origin)
    !> Origin of the grid, fractional coordinates are taken relative to it
    real(wp), intent(out), optional :: origin(3)
 
-   real(wp) :: height(3), normal(3), grid_basis(3, 3)
-   real(wp) :: min_xyz(3), max_xyz(3), grid_origin(3)
-   integer :: i, ndim, p_axes(3)
+   integer :: i, k, ndim, p_axes(3)
+   real(wp) :: height(3), normal(3), grid_basis(3, 3), grid_origin(3)
+   real(wp) :: min_xyz(3), max_xyz(3), dir(3, 2), axis(3), unit(3)
+   real(wp) :: lower, upper
 
    call get_periodic_axes(mol%periodic, ndim, p_axes)
 
    grid%pbc(:) = .false.
    grid%pbc(p_axes(:ndim)) = .true.
+   grid%periodic = ndim > 0
 
    grid_origin(:) = 0.0_wp
    if (present(lat_inv)) lat_inv = 0.0_wp
 
-   select case (ndim)
-   case (0)
+   if (ndim == 0) then
       ! Molecule: construct a Cartesian grid enclosing all atoms
       min_xyz = minval(mol%xyz, dim=2) - buffer
       max_xyz = maxval(mol%xyz, dim=2) + buffer
@@ -956,41 +985,58 @@ subroutine compute_grid(mol, cutoff, grid, det, lat_inv, cell_w, origin)
       end if
 
       det = product(max_xyz - min_xyz)
-
-   case (1, 2)
-      ! Wire or slab: complete the missing grid basis vectors
-      grid_basis = mol%lattice
-      call complete_grid_basis(mol, ndim, p_axes, grid_basis, grid_origin)
-
-   case (3)
-      ! Fully periodic: use the physical lattice as the grid basis
+   else
+      ! Periodic: the physical lattice is the grid basis
       grid_basis = mol%lattice
 
-   case default
-      return
+      select case (ndim)
+      case (1)
+         ! Wire: construct two directions perpendicular to the periodic axis
+         axis = grid_basis(:, p_axes(1)) / norm2(grid_basis(:, p_axes(1)))
 
-   end select
+         ! Choose a Cartesian axis that is not parallel to the wire
+         unit(:) = 0.0_wp
+         unit(minloc(abs(axis), dim=1)) = 1.0_wp
 
-   if (ndim > 0) then
-      ! Inverse Lattice Matrix, nonperiodic directions span the structure
+         dir(:, 1) = crossprod(axis, unit)
+         dir(:, 1) = dir(:, 1) / norm2(dir(:, 1))
+
+         dir(:, 2) = crossprod(axis, dir(:, 1))
+
+      case (2)
+         ! Slab: construct the normal to the periodic plane
+         dir(:, 1) = crossprod(grid_basis(:, p_axes(1)), grid_basis(:, p_axes(2)))
+         dir(:, 1) = dir(:, 1) / norm2(dir(:, 1))
+
+      case default
+         ! Fully periodic: the basis is already complete
+
+      end select
+
+      ! Replace the nonperiodic basis vectors with the atomic extent along them
+      k = 0
+      do i = 1, 3
+         if (grid%pbc(i)) cycle
+         k = k + 1
+
+         lower = minval(matmul(dir(:, k), mol%xyz)) - buffer
+         upper = maxval(matmul(dir(:, k), mol%xyz)) + buffer
+
+         ! Artificial grid vector, the origin is shifted to the lower bound
+         grid_basis(:, i) = (upper - lower) * dir(:, k)
+         grid_origin = grid_origin + lower * dir(:, k)
+      end do
+
       det = matdet_3x3(grid_basis)
 
       if (present(lat_inv)) lat_inv = matinv_3x3(grid_basis)
 
-      ! Perpendicular height H1 (normal to a2 x a3)
-      normal = crossprod(grid_basis(:, 2), grid_basis(:, 3))
-      height(1) = abs(det) / norm2(normal)
-
-      ! Perpendicular height H2 (normal to a3 x a1)
-      normal = crossprod(grid_basis(:, 3), grid_basis(:, 1))
-      height(2) = abs(det) / norm2(normal)
-
-      ! Perpendicular height H3 (normal to a1 x a2)
-      normal = crossprod(grid_basis(:, 1), grid_basis(:, 2))
-      height(3) = abs(det) / norm2(normal)
-
-      ! Number of cells: must be at least 1, and linked cell height >= cutoff
+      ! Height along a_i is the volume over the area of the opposite face,
+      ! at least one linked cell per direction with a height >= cutoff
       do i = 1, 3
+         normal = crossprod(grid_basis(:, mod(i, 3) + 1), &
+            & grid_basis(:, mod(i + 1, 3) + 1))
+         height(i) = abs(det) / norm2(normal)
          grid%n_xyz(i) = max(1, floor(height(i) / (cutoff + tiny(1.0_wp))))
       end do
 
@@ -998,82 +1044,10 @@ subroutine compute_grid(mol, cutoff, grid, det, lat_inv, cell_w, origin)
    end if
 
    grid%ncell = product(grid%n_xyz)
-   grid%periodic = ndim > 0
 
    if (present(origin)) origin = grid_origin
 
 end subroutine compute_grid
-
-
-!> Complete the grid basis for a wire or slab.
-!>
-!> Construct orthogonal vectors in the nonperiodic directions that span
-!> the atomic coordinates. These vectors are used only for spatial binning
-!> and do not introduce additional periodic boundary conditions.
-subroutine complete_grid_basis(mol, ndim, p_axes, grid_basis, origin)
-
-   !> Structure type
-   type(structure_type), intent(in) :: mol
-
-   !> Number of periodic directions (1 or 2)
-   integer, intent(in) :: ndim
-
-   !> Indices of the periodic lattice vectors
-   integer, intent(in) :: p_axes(3)
-
-   !> Grid basis, completed in the nonperiodic directions
-   real(wp), intent(inout) :: grid_basis(3, 3)
-
-   !> Origin of the grid along the nonperiodic directions
-   real(wp), intent(out) :: origin(3)
-
-   integer :: i, k
-   real(wp) :: dir(3, 2), axis(3), unit(3)
-   real(wp) :: lower, upper
-
-   select case (ndim)
-   case (1)
-      ! Wire: construct two directions perpendicular to the periodic axis
-      axis = grid_basis(:, p_axes(1)) / norm2(grid_basis(:, p_axes(1)))
-
-      ! Choose a Cartesian axis that is not parallel to the wire
-      unit(:) = 0.0_wp
-      unit(minloc(abs(axis), dim=1)) = 1.0_wp
-
-      dir(:, 1) = crossprod(axis, unit)
-      dir(:, 1) = dir(:, 1) / norm2(dir(:, 1))
-
-      dir(:, 2) = crossprod(axis, dir(:, 1))
-
-   case (2)
-      ! Slab: construct the normal to the periodic plane
-      dir(:, 1) = crossprod(grid_basis(:, p_axes(1)), grid_basis(:, p_axes(2)))
-      dir(:, 1) = dir(:, 1) / norm2(dir(:, 1))
-
-   case default
-      return
-
-   end select
-
-   ! Replace the nonperiodic basis vectors with the atomic extent
-   origin(:) = 0.0_wp
-   k = 0
-
-   do i = 1, 3
-      if (any(p_axes(:ndim) == i)) cycle
-
-      k = k + 1
-
-      ! Determine the extent of the atoms along this direction
-      lower = minval(matmul(dir(:, k), mol%xyz)) - buffer
-      upper = maxval(matmul(dir(:, k), mol%xyz)) + buffer
-
-      ! Construct the artificial grid vector and shift the origin
-      grid_basis(:, i) = (upper - lower) * dir(:, k)
-      origin = origin + lower * dir(:, k)
-   end do
-
-end subroutine complete_grid_basis
 
 !> Build a linked cell list. Returns the chain-ordered lists 'head' and 'nxt'.
 subroutine get_linked_cell(mol, n_xyz, head, nxt, lat_inv, cell_w)

@@ -28,6 +28,7 @@ module test_ncoord
    use mctc_ncoord_erf_en, only : erf_en_ncoord_type, new_erf_en_ncoord
    use mctc_ncoord_exp, only : exp_ncoord_type, new_exp_ncoord
    use mctc_ncoord_type, only : ncoord_type
+   use mctc_wignerseitz, only : wignerseitz_cell
    use testsuite_structure, only : get_structure
    implicit none
    private
@@ -124,6 +125,8 @@ contains
       & new_unittest("dcndr-list-nacl_erf_en", test_dcndr_list_nacl_erf_en), &
       & new_unittest("derivs-list-x05_erf-cut", test_derivs_list_x05_erf_cut), &
       & new_unittest("hessian-list-feo2_dexp", test_hessian_list_feo2_dexp), &
+      & new_unittest("get-cn-list-ice-ii_exp", test_get_cn_list_ice_ii_exp), &
+      & new_unittest("get-cn-list-wsc-nacl_exp", test_get_cn_list_wsc_nacl_exp), &
       & new_unittest("cn_unknown", test_cn_unknown, should_fail=.true.), &
       & new_unittest("cn_count_string_to_id", test_cn_count_string_to_id), &
       & new_unittest("cn_count_id_to_string", test_cn_count_id_to_string), &
@@ -2413,7 +2416,7 @@ contains
    end subroutine test_dcndL_anthracene_erf_dftd4
 
    !> ----------------------------------------------------
-   !> Tests for the CSR neighbour list based evaluation
+   !> Tests for the CSR neighborlist based evaluation
    !> ----------------------------------------------------
 
    subroutine test_cn_list_mb01_dexp(error)
@@ -2550,6 +2553,71 @@ contains
       call test_cn_list_gen(error, mol, ncoord)
 
    end subroutine test_cn_list_ice_ii_exp
+
+
+   !> Lattice points are taken from the list
+   subroutine test_get_cn_list_ice_ii_exp(error)
+
+      !> Error handling
+      type(error_type), allocatable, intent(out) :: error
+
+      type(structure_type) :: mol
+      type(exp_ncoord_type) :: ncoord
+      type(csr_list) :: list
+      real(wp), allocatable :: cn(:), cnl(:)
+
+      call get_structure(mol, "ice-ii")
+      call new_exp_ncoord(ncoord, mol, cutoff=30.0_wp)
+      allocate(cn(mol%nat), cnl(mol%nat))
+
+      call ncoord%get_cn(mol, cn, error)
+      if (allocated(error)) return
+
+      call new_csr_list(list, mol, error, cutoff=ncoord%cutoff)
+      if (allocated(error)) return
+
+      call ncoord%get_cn(mol, cnl, error, list=list)
+      if (allocated(error)) return
+
+      if (any(abs(cnl - cn) > thr)) then
+         call test_failed(error, "Coordination numbers from the list do not match")
+         print "(3es21.14)", cnl - cn
+      end if
+
+   end subroutine test_get_cn_list_ice_ii_exp
+
+
+   !> Lattice points of a Wigner-Seitz list do not cover the CN cutoff
+   subroutine test_get_cn_list_wsc_nacl_exp(error)
+
+      !> Error handling
+      type(error_type), allocatable, intent(out) :: error
+
+      type(structure_type) :: mol
+      type(exp_ncoord_type) :: ncoord
+      type(csr_list) :: list
+      type(wignerseitz_cell) :: wsc
+      real(wp), allocatable :: cn(:), cnl(:)
+
+      call get_structure(mol, "nacl")
+      call new_exp_ncoord(ncoord, mol, cutoff=30.0_wp)
+      allocate(cn(mol%nat), cnl(mol%nat))
+
+      call ncoord%get_cn(mol, cn, error)
+      if (allocated(error)) return
+
+      call new_csr_list(list, mol, error, wsc=wsc, cutoff=ncoord%cutoff)
+      if (allocated(error)) return
+
+      call ncoord%get_cn(mol, cnl, error, list=list)
+      if (allocated(error)) return
+
+      if (any(abs(cnl - cn) > thr2)) then
+         call test_failed(error, "Coordination numbers from the list do not match")
+         print "(3es21.14)", cnl - cn
+      end if
+
+   end subroutine test_get_cn_list_wsc_nacl_exp
 
 
    subroutine test_dcndr_list_nacl_erf_en(error)
