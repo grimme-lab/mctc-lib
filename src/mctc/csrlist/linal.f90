@@ -192,7 +192,7 @@ subroutine gemv_csr(m, a, ia, ja, x, y, transa)
    !> Number of rows of the matrix A
    integer, intent(in) :: m
 
-   !> Full matrix indexed by neighbouring and central atoms
+   !> Full matrix indexed by neighboring and central atoms
    real(wp), intent(in) :: a(:, :)
 
    !> Row offsets of A into ja, size m + 1
@@ -360,7 +360,7 @@ subroutine dspsymv_csr(m, a, ia, ja, x, y, uplo)
    !> Number of rows of the matrix A
    integer, intent(in) :: m
 
-   !> Full matrix indexed by neighbouring and central atoms
+   !> Full matrix indexed by neighboring and central atoms
    real(wp), intent(in) :: a(:, :)
 
    !> Row offsets of A into ja, size m + 1
@@ -423,7 +423,7 @@ end subroutine dspsymv_csr
 !> Multiply a CSR matrix given in complete storage by a sparse vector
 subroutine spmspv_csr(list, mlist, xptr, xval, yptr, yval, alpha)
 
-   !> CSR neighbour-list structure
+   !> CSR neighborlist structure
    type(csr_list), intent(in) :: list
 
    !> Matrix elements in CSR order

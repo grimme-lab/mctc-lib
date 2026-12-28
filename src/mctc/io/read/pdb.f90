@@ -59,6 +59,7 @@ subroutine read_pdb(self, unit, error)
 
    iatom = 0
    iresidue = 0
+   lnum = 0
 
    stat = 0
    do while(stat == 0)

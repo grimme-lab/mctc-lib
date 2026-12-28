@@ -12,7 +12,7 @@
 ! See the License for the specific language governing permissions and
 ! limitations under the License.
 
-!> Unit tests for compressed sparse row neighbor lists
+!> Unit tests for compressed sparse row neighborlists
 module test_csrlist
    use mctc_csrlist, only : csr_list, new_csr_list, compute_grid, &
       & get_linked_cell, grid_type
@@ -64,6 +64,8 @@ subroutine collect_csrlist(testsuite)
       & new_unittest("csr-vs-verlet-x01", test_list_x01), &
       & new_unittest("csr-vs-verlet-x02", test_list_x02), &
       & new_unittest("csr-vs-verlet-x02-1x1x4", test_list_x02_114), &
+      & new_unittest("csr-vs-verlet-x02-1x1x4-wrapped", test_list_x02_114_wrapped), &
+      & new_unittest("csr-vs-verlet-x02-1x4x4-wrapped", test_list_x02_144_wrapped), &
       & new_unittest("csr-vs-verlet-mb01", test_list_mb01), &
       & new_unittest("csr-vs-verlet-mb02", test_list_mb02), &
       & new_unittest("csr-vs-verlet-water-complete", test_list_water_complete), &
@@ -85,7 +87,10 @@ subroutine collect_csrlist(testsuite)
       & new_unittest("wsc-reuse", test_wsc_reuse), &
       & new_unittest("empty-structure", test_empty_structure), &
       & new_unittest("csr-vs-verlet-slab-2d", test_list_slab), &
-      & new_unittest("csr-vs-verlet-wire-1d", test_list_wire) &
+      & new_unittest("csr-vs-verlet-wire-1d", test_list_wire), &
+      & new_unittest("single-atom-large-cell", test_single_atom_large_cell), &
+      & new_unittest("single-atom-small-cell", test_single_atom_small_cell), &
+      & new_unittest("csr-vs-verlet-nacl-reordered", test_list_nacl_reordered) &
       & ]
 
 end subroutine collect_csrlist
@@ -139,9 +144,8 @@ subroutine gen_verlet(mol, trans, cutoff, row_ptr, col_ind, nltr, complete)
          if (.not. complete .and. jat < iat) cycle
 
          do itr = 1, size(trans, 2)
-            ! Skip identity self-interaction (already added as diagonal)
-            if (iat == jat .and. itr == 1) cycle
-
+            ! The identity self-interaction (already added as diagonal) is
+            ! skipped by the distance check, wherever the zero translation is
             vec(:) = mol%xyz(:, iat) - mol%xyz(:, jat) - trans(:, itr)
             r2 = sum(vec**2)
             if (r2 < epsilon(cutoff2) .or. r2 > cutoff2) cycle
@@ -258,8 +262,8 @@ subroutine test_distance(error, mol, cutoff, trans, cmp)
    type(csr_list), allocatable :: list
 
    real(wp) :: vec(3)
-   integer :: iat, jat, itr
-   integer(i8) :: kat
+   integer :: iat, jat
+   integer(i8) :: kat, itr
 
    allocate(list)
    call new_csr_list(list, mol, error, cutoff=cutoff, trans=trans, complete=cmp)
@@ -269,19 +273,24 @@ subroutine test_distance(error, mol, cutoff, trans, cmp)
       do kat = list%inl(iat) + 1, list%inl(iat+1) - 1
          jat = list%nlat(kat)
          if (allocated(list%nltr)) then
-            itr = list%nltr(kat)
+            do itr = list%inltr(kat), list%inltr(kat+1) - 1
+               vec(:) = mol%xyz(:, iat) - mol%xyz(:, jat) - trans(:, list%nltr(itr))
+               if (sum(vec**2) >= cutoff**2) then
+                  call test_failed(error, &
+                     & "The image in the neighborlist is outside the cutoff radius.")
+                  return
+               end if
+            end do
          else
-            itr = 1
-         end if
-         vec(:) = mol%xyz(:, iat) - mol%xyz(:, jat) - trans(:, itr)
-         if (sum(vec**2) >= cutoff**2) then
-            call test_failed(error, &
-               & "The pair in the neighbor list is outside the cutoff radius.")
-            exit
+            vec(:) = mol%xyz(:, iat) - mol%xyz(:, jat)
+            if (sum(vec**2) >= cutoff**2) then
+               call test_failed(error, &
+                  & "The pair in the neighborlist is outside the cutoff radius.")
+               return
+            end if
          end if
       end do
    end do
-
 
 end subroutine test_distance
 
@@ -316,7 +325,7 @@ subroutine test_mol_list_gen(error, mol, cutoff, trans, cmp)
    call gen_verlet(mol, trans, cutoff, ref_ptr, ref_list, ref_nltr, cmp)
 
    if (any(list%inl /= ref_ptr)) then
-      call test_failed(error, "neighbor list pointer array does not match reference.")
+      call test_failed(error, "neighborlist pointer array does not match reference.")
       print"(20a)", "Generated pointer:"
       print"(10i6)", list%inl
       print"(20a)", "Reference pointer:"
@@ -327,7 +336,7 @@ subroutine test_mol_list_gen(error, mol, cutoff, trans, cmp)
       do kat = list%inl(iat), list%inl(iat+1) - 1
          jat = list%nlat(kat)
          if (.not. any(jat == ref_list(ref_ptr(iat):ref_ptr(iat+1)-1))) then
-            call test_failed(error, "neighbor list array does not match reference.")
+            call test_failed(error, "neighborlist array does not match reference.")
             print"(20a)", "Generated list:"
             print"(10i6)", list%nlat
             print"(20a)", "Reference list:"
@@ -360,12 +369,13 @@ subroutine test_pbc_list_gen(error, mol, cutoff, trans, cmp)
    !> Whether a complete or a symmetrical reduced map should be generated
    logical, intent(in) :: cmp
 
-   type(csr_list), allocatable   :: list
+   type(csr_list), allocatable :: list
 
-   ! Reference Lists
+   ! Reference list with one entry for every image
    integer, allocatable :: ref_ptr(:), ref_list(:), ref_nltr(:)
-   integer :: iat, jat, tr
-   integer(i8) :: kat
+   integer, allocatable :: nimg(:)
+   integer :: iat, jat, ref
+   integer(i8) :: kat, itr
 
    allocate(list)
    call new_csr_list(list, mol, error, cutoff=cutoff, trans=trans, complete=cmp)
@@ -374,34 +384,62 @@ subroutine test_pbc_list_gen(error, mol, cutoff, trans, cmp)
    allocate(ref_ptr(mol%nat + 1))
    call gen_verlet(mol, trans, cutoff, ref_ptr, ref_list, ref_nltr, cmp)
 
-   if (any(list%inl /= ref_ptr)) then
-      call test_failed(error, "neighbor list pointer array does not match reference.")
-      write(*,*) "Generated pointer:", list%inl
-      write(*,*) "Reference pointer:", ref_ptr
+   if (size(list%inltr) /= size(list%nlat) + 1) then
+      call test_failed(error, "Translation offsets do not match the neighborlist.")
+      return
+   end if
+
+   ! The translation offsets cover the complete translation map
+   if (list%inltr(1) /= 1_i8 &
+      & .or. list%inltr(size(list%inltr)) /= size(list%nltr, kind=i8) + 1_i8) then
+      call test_failed(error, "Translation offsets do not cover the translation map.")
+      return
    end if
 
    do iat = 1, mol%nat
+      ! Number of reference images of every neighbor, the first entry of the
+      ! reference row is the atom itself and not an image
+      allocate(nimg(mol%nat), source=0)
+      do ref = ref_ptr(iat) + 1, ref_ptr(iat+1) - 1
+         nimg(ref_list(ref)) = nimg(ref_list(ref)) + 1
+      end do
+
+      ! Diagonal entry first, followed by every neighbor exactly once
+      call check(error, list%nlat(list%inl(iat)), iat)
+      if (allocated(error)) return
+      call check(error, int(list%inl(iat+1) - list%inl(iat)) - 1, &
+         & count(nimg > 0) - merge(1, 0, nimg(iat) > 0))
+      if (allocated(error)) return
+
       do kat = list%inl(iat), list%inl(iat+1) - 1
          jat = list%nlat(kat)
-         tr = list%nltr(kat)
-         if (.not. any(jat == ref_list(ref_ptr(iat):ref_ptr(iat+1)-1))) then
-            call test_failed(error, "neighbor list array does not match reference.")
-            print"(20a)", "Generated list:"
-            print"(10i6)", list%nlat
-            print"(20a)", "Reference list:"
-            print"(10i6)", ref_list
-            exit
+         if (any(jat == list%nlat(kat+1:list%inl(iat+1)-1))) then
+            call test_failed(error, "Neighbor is stored more than once.")
+            return
          end if
-         if (.not. any(tr == ref_nltr(ref_ptr(iat):ref_ptr(iat+1)-1))) then
-            call test_failed(error, &
-               & "neighbor list translations array does not match reference.")
-            print"(20a)", "Generated translations:"
-            print"(10i6)", list%nltr
-            print"(20a)", "Reference translations:"
-            print"(10i6)", ref_nltr
-            exit
+
+         ! Only the diagonal entry may come without images
+         if (jat /= iat .and. nimg(jat) == 0) then
+            call test_failed(error, "Unexpected neighborlist entry.")
+            return
          end if
+
+         ! All images of the pair, each of them once
+         call check(error, int(list%inltr(kat+1) - list%inltr(kat)), nimg(jat))
+         if (allocated(error)) return
+         do itr = list%inltr(kat), list%inltr(kat+1) - 1
+            if (any(list%nltr(itr) == list%nltr(itr+1:list%inltr(kat+1)-1))) then
+               call test_failed(error, "Translation is stored more than once.")
+               return
+            end if
+            if (.not. any(ref_list(ref_ptr(iat)+1:ref_ptr(iat+1)-1) == jat .and. &
+               & ref_nltr(ref_ptr(iat)+1:ref_ptr(iat+1)-1) == list%nltr(itr))) then
+               call test_failed(error, "Translation does not match the reference.")
+               return
+            end if
+         end do
       end do
+      deallocate(nimg)
    end do
 
 end subroutine test_pbc_list_gen
@@ -420,7 +458,7 @@ subroutine test_wsc(error, mol, cutoff, cmp, ref_list, ref_nimg)
    !> Whether a complete or a symmetrical reduced map should be generated
    logical, intent(in) :: cmp
 
-   !> Reference neighbor list
+   !> Reference neighborlist
    integer, intent(in) :: ref_list(:)
 
    !> Reference array of the number of translation images
@@ -441,7 +479,7 @@ subroutine test_wsc(error, mol, cutoff, cmp, ref_list, ref_nimg)
          jat = list%nlat(kat)
          ntr = wsc%nimg_list(kat)
          if (.not. any(jat == ref_list(list%inl(iat): list%inl(iat+1) - 1))) then
-            call test_failed(error, "neighbor list array does not match reference.")
+            call test_failed(error, "neighborlist array does not match reference.")
             print"(20a)", "Generated list:"
             print"(10i6)", list%nlat
             print"(20a)", "Reference list:"
@@ -450,7 +488,7 @@ subroutine test_wsc(error, mol, cutoff, cmp, ref_list, ref_nimg)
          end if
          if (.not. ntr == ref_nimg(kat)) then
             call test_failed(error, &
-               & "neighbor list WSC translations number array does not match " // &
+               & "neighborlist WSC translations number array does not match " // &
                & "reference.")
             print"(20a)", "Generated translations:"
             print"(10i6)", wsc%nimg_list
@@ -464,7 +502,7 @@ subroutine test_wsc(error, mol, cutoff, cmp, ref_list, ref_nimg)
                & + wsc%trans(:, wsc%tridx_list(itr))
             if (sum(vec**2) >= cutoff**2) then
                call test_failed(error, &
-                  & "The pair in the neighbor list is outside the cutoff radius.")
+                  & "The pair in the neighborlist is outside the cutoff radius.")
                exit
             end if
          end do
@@ -815,6 +853,57 @@ subroutine test_list_x02_114(error)
 
 end subroutine test_list_x02_114
 
+
+!> Direct translation lookup along one direction, two directions are too short
+subroutine test_list_x02_114_wrapped(error)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(structure_type) :: mol
+   real(wp), parameter :: cutoff = 29.0_wp
+   real(wp), allocatable :: trans(:, :)
+   integer, parameter :: supercell(3) = [1, 1, 4]
+
+   call get_structure(mol, "x02")
+   call make_supercell(mol, supercell)
+   call wrap_to_central_cell(mol%xyz, mol%lattice, mol%periodic)
+   call get_lattice_points(mol%periodic, mol%lattice, cutoff, trans, error)
+   if (allocated(error)) return
+
+   call test_pbc_list_gen(error, mol, cutoff, trans=trans, cmp=.false.)
+   if (allocated(error)) return
+
+   call test_pbc_list_gen(error, mol, cutoff, trans=trans, cmp=.true.)
+
+end subroutine test_list_x02_114_wrapped
+
+
+!> Direct translation lookup along two directions, one direction is too short
+subroutine test_list_x02_144_wrapped(error)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(structure_type) :: mol
+   real(wp), parameter :: cutoff = 29.0_wp
+   real(wp), allocatable :: trans(:, :)
+   integer, parameter :: supercell(3) = [1, 4, 4]
+
+   call get_structure(mol, "x02")
+   call make_supercell(mol, supercell)
+   call wrap_to_central_cell(mol%xyz, mol%lattice, mol%periodic)
+   call get_lattice_points(mol%periodic, mol%lattice, cutoff, trans, error)
+   if (allocated(error)) return
+
+   call test_pbc_list_gen(error, mol, cutoff, trans=trans, cmp=.false.)
+   if (allocated(error)) return
+
+   call test_pbc_list_gen(error, mol, cutoff, trans=trans, cmp=.true.)
+
+end subroutine test_list_x02_144_wrapped
+
+
 subroutine test_list_mb01(error)
 
    !> Error handling
@@ -1015,7 +1104,7 @@ subroutine test_nacl_wsc(error)
 
    type(structure_type) :: mol
    real(wp), parameter :: cutoff = 29.0_wp
-   ! Reference neighbor list
+   ! Reference neighborlist
    integer, parameter :: ref_list(3) = [1, 2, 2]
    ! Reference array of the number of translation images
    integer, parameter :: ref_nimg(3) = [12, 6, 12]
@@ -1032,7 +1121,7 @@ subroutine test_feo2_wsc(error)
    type(structure_type) :: mol
    real(wp), parameter :: cutoff = 29.0_wp
 
-   ! Reference neighbor list
+   ! Reference neighborlist
    integer, parameter :: ref_list(6) = [1, 3, 2, 2, 3, 3]
    ! Reference array of the number of translation images
    integer, parameter :: ref_nimg(6) = [6, 3, 3, 6, 3, 6]
@@ -1358,13 +1447,118 @@ subroutine test_empty_structure(error)
    mol%nat = 0
    call new_csr_list(list, mol, error, cutoff=5.0_wp)
    if (allocated(error)) return
-   if (.not.allocated(list%nlat) .or. .not.allocated(list%nltr)) then
+   if (.not.allocated(list%nlat) .or. .not.allocated(list%nltr) &
+      & .or. .not.allocated(list%inltr)) then
       call test_failed(error, "Index arrays of an empty structure are not allocated")
       return
    end if
    call check(error, size(list%nlat) + size(list%nltr), 0)
+   if (allocated(error)) return
+   call check(error, size(list%inltr), 1)
 
 end subroutine test_empty_structure
+
+
+!> A single atom in a cell larger than the cutoff has no periodic self-images,
+!> its diagonal entry carries an empty image list
+subroutine test_single_atom_large_cell(error)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(structure_type) :: mol
+   type(csr_list) :: list
+   real(wp), allocatable :: trans(:, :)
+
+   real(wp), parameter :: cutoff = 5.0_wp
+   real(wp), parameter :: xyz(3, 1) = 0.0_wp
+   real(wp), parameter :: lattice(3, 3) = reshape([ &
+      & 20.0_wp, 0.0_wp, 0.0_wp, &
+      & 0.0_wp, 20.0_wp, 0.0_wp, &
+      & 0.0_wp, 0.0_wp, 20.0_wp], &
+      & [3, 3])
+
+   call new(mol, [6], xyz, lattice=lattice, periodic=[.true., .true., .true.])
+   call get_lattice_points(mol%periodic, mol%lattice, cutoff, trans, error)
+   if (allocated(error)) return
+
+   call new_csr_list(list, mol, error, cutoff=cutoff, trans=trans)
+   if (allocated(error)) return
+
+   call check(error, size(list%nlat), 1)
+   if (allocated(error)) return
+   call check(error, size(list%inltr), 2)
+   if (allocated(error)) return
+   call check(error, size(list%nltr), 0)
+   if (allocated(error)) return
+
+   call test_pbc_list_gen(error, mol, cutoff, trans=trans, cmp=.false.)
+
+end subroutine test_single_atom_large_cell
+
+
+!> A single atom in a cell smaller than the cutoff interacts only with its own
+!> periodic images, all of them belong to the diagonal entry
+subroutine test_single_atom_small_cell(error)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(structure_type) :: mol
+   type(csr_list) :: list
+   real(wp), allocatable :: trans(:, :)
+
+   real(wp), parameter :: cutoff = 7.0_wp
+   real(wp), parameter :: xyz(3, 1) = 0.0_wp
+   real(wp), parameter :: lattice(3, 3) = reshape([ &
+      & 3.0_wp, 0.0_wp, 0.0_wp, &
+      & 0.0_wp, 3.0_wp, 0.0_wp, &
+      & 0.0_wp, 0.0_wp, 3.0_wp], &
+      & [3, 3])
+
+   call new(mol, [6], xyz, lattice=lattice, periodic=[.true., .true., .true.])
+   call get_lattice_points(mol%periodic, mol%lattice, cutoff, trans, error)
+   if (allocated(error)) return
+
+   call new_csr_list(list, mol, error, cutoff=cutoff, trans=trans)
+   if (allocated(error)) return
+
+   call check(error, size(list%nlat), 1)
+   if (allocated(error)) return
+   if (size(list%nltr) <= 1) then
+      call test_failed(error, "Periodic self-images are missing.")
+      return
+   end if
+
+   call test_pbc_list_gen(error, mol, cutoff, trans=trans, cmp=.false.)
+   if (allocated(error)) return
+   call test_pbc_list_gen(error, mol, cutoff, trans=trans, cmp=.true.)
+
+end subroutine test_single_atom_small_cell
+
+
+!> The neighborlist does not depend on the order of the translation vectors
+subroutine test_list_nacl_reordered(error)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(structure_type) :: mol
+   real(wp), parameter :: cutoff = 29.0_wp
+   real(wp), allocatable :: trans(:, :)
+
+   call get_structure(mol, "nacl")
+   call get_lattice_points(mol%periodic, mol%lattice, cutoff, trans, error)
+   if (allocated(error)) return
+
+   ! Reverse the translations, the zero translation is no longer the first one
+   trans = trans(:, size(trans, 2):1:-1)
+
+   call test_pbc_list_gen(error, mol, cutoff, trans=trans, cmp=.false.)
+   if (allocated(error)) return
+   call test_pbc_list_gen(error, mol, cutoff, trans=trans, cmp=.true.)
+
+end subroutine test_list_nacl_reordered
 
 
 end module test_csrlist

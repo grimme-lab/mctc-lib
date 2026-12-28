@@ -16,6 +16,7 @@ The library supports reading and writing of molecular structures in more than tw
 - **Multi-format I/O**: Read and write structures in 12+ geometry formats
 - **Element data**: Access to atomic/covalent/vdW radii and Pauling electronegativities
 - **Coordination numbers**: Multiple counting functions (exponential, error function, electronegativity-weighted)
+- **Neighborlists**: Hybrid linked-cell + Verlet neighborlists in CSR format for molecules and 1D, 2D and 3D periodic systems, with sparse linear algebra on the same pattern. The linked-cell search is also available as a standalone routine (``get_linked_cell``)
 - **Helpful error messages**: Detailed error reporting with source location information
 - **Multiple build systems**: Support for meson, CMake, and fpm
 
@@ -448,6 +449,64 @@ Error: Conflicting lattice and cell groups
 We try to retain as much information as possible when displaying the error message to make it easy to fix the offending part in the input.
 
 
+## Neighborlists
+
+The [``mctc_csrlist``](https://grimme-lab.github.io/mctc-lib/module/mctc_csrlist.html) module builds a Verlet neighborlist with a linked-cell grid and stores it in compressed sparse row (CSR) format.
+Every atom pair is stored once, also in periodic systems, so the list is the sparsity pattern of an ``nat x nat`` matrix.
+
+```f90
+use mctc_csrlist, only : csr_list, new_csr_list
+use mctc_env, only : wp, i8, error_type
+use mctc_io, only : structure_type
+implicit none
+type(structure_type) :: mol
+type(csr_list) :: list
+type(error_type), allocatable :: error
+integer :: iat, jat
+integer(i8) :: kat, img
+real(wp) :: rij(3)
+
+! Cutoff in Bohr, the default is 29 Bohr
+call new_csr_list(list, mol, error, cutoff=20.0_wp, complete=.true.)
+if (allocated(error)) then
+   print '(a)', error%message
+   error stop
+end if
+
+do iat = 1, mol%nat
+   ! The first entry of each row is the atom itself
+   do kat = list%inl(iat), list%inl(iat + 1) - 1
+      jat = list%nlat(kat)
+      if (allocated(list%nltr)) then
+         ! Periodic system: all images of the pair within the cutoff
+         do img = list%inltr(kat), list%inltr(kat + 1) - 1
+            rij = mol%xyz(:, iat) - mol%xyz(:, jat) - list%trans(:, list%nltr(img))
+         end do
+      else
+         ! Molecular system: the pair itself
+         if (iat == jat) cycle
+         rij = mol%xyz(:, iat) - mol%xyz(:, jat)
+      end if
+   end do
+end do
+```
+
+Notes on the layout:
+
+- ``inl`` holds the row offsets into ``nlat``, and ``nlat`` the index of each neighbor.
+  The diagonal entry ``nlat(inl(iat)) == iat`` is always present.
+- By default only the upper triangle (``jat > iat``) is stored; pass ``complete=.true.`` for the full matrix.
+- In periodic systems the images of each pair form a second-level CSR list:
+  the translations of entry ``kat`` are ``list%trans(:, list%nltr(img))`` for ``img`` from ``inltr(kat)`` to ``inltr(kat+1)-1``.
+  The diagonal entry holds the periodic images of the atom itself, without the atom, and can be empty.
+  For molecular systems ``inltr`` and ``nltr`` are not allocated.
+- The lattice translations are generated from the cutoff unless they are passed with ``trans=``.
+- With the optional ``wsc`` argument, the nearest images of each pair are searched in the Wigner-Seitz cell instead and returned in ``wsc%itr_list``, ``wsc%nimg_list`` and ``wsc%tridx_list``; ``list%nltr`` is then not allocated.
+- A matrix stored in an array that runs parallel to ``nlat`` can be multiplied with ``spgemv_csr`` (complete list) or ``spsymv_csr`` (upper triangle).
+  For periodic systems, sum all images of a pair into its single element first.
+- The coordination number routines accept the list through the ``list`` argument of ``get_cn``.
+
+
 ## API Documentation
 
 Full API documentation is available at [grimme-lab.github.io/mctc-lib](https://grimme-lab.github.io/mctc-lib).
@@ -457,6 +516,7 @@ Key modules:
 - [``mctc_env``](https://grimme-lab.github.io/mctc-lib/module/mctc_env.html) - Environment utilities (``error_type``, ``wp`` working precision)
 - [``mctc_data``](https://grimme-lab.github.io/mctc-lib/module/mctc_data.html) - Element data (radii, electronegativities)
 - [``mctc_ncoord``](https://grimme-lab.github.io/mctc-lib/module/mctc_ncoord.html) - Coordination number evaluation
+- [``mctc_csrlist``](https://grimme-lab.github.io/mctc-lib/module/mctc_csrlist.html) - CSR neighborlists and sparse linear algebra
 
 
 ## License

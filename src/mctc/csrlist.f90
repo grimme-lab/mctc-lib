@@ -16,9 +16,9 @@
 !> Contains type, generation routines, and basic sparse linear algebra procedures.
 
 !> @file mctc/csrlist.f90
-!> Reexports access to the CSR neighbour list components.
+!> Reexports access to the CSR neighborlist components.
 
-!> Environment module providing CSR-based neighbour list
+!> Environment module providing CSR-based neighborlist
 !> and Linear Algebra procedures based on this saprsity structure.
 
 module mctc_csrlist

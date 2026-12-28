@@ -12,12 +12,16 @@
 ! See the License for the specific language governing permissions and
 ! limitations under the License.
 
-!> Unit tests for compressed sparse row neighbor lists
+!> Unit tests for compressed sparse row neighborlists
 module test_csrlist_linal
-   use mctc_csrlist, only : csr_list, spgemv_csr, spsymv_csr, spmm_csr, spmspv_csr
+   use mctc_csrlist, only : csr_list, new_csr_list, spgemv_csr, &
+      & spsymv_csr, spmm_csr, spmspv_csr
+   use mctc_cutoff, only : get_lattice_points
    use mctc_env, only : wp, i8, timer_type, format_time
    use mctc_env_testing, only : new_unittest, unittest_type, error_type, &
       & test_failed, check
+   use mctc_io_structure, only : structure_type
+   use testsuite_structure, only : get_structure
    implicit none
    private
 
@@ -43,7 +47,9 @@ subroutine collect_csrlist_linal(testsuite)
       & new_unittest("spgemv-full-matrix", test_spgemv_fullmat), &
       & new_unittest("spmm-sparse-sparse", test_spmm_csr_sparse), &
       & new_unittest("spmm-sparse-dense", test_spmm_csr_dense), &
-      & new_unittest("spmspv-sparse-vector", test_spmspv_csr) &
+      & new_unittest("spmspv-sparse-vector", test_spmspv_csr), &
+      & new_unittest("spsymv-periodic-list", test_spsymv_periodic), &
+      & new_unittest("spgemv-periodic-list-complete", test_spgemv_periodic) &
       & ]
 
 end subroutine collect_csrlist_linal
@@ -522,5 +528,91 @@ subroutine test_spmspv_csr(error)
    end do
 
 end subroutine test_spmspv_csr
+
+!> Product of a lattice-summed pair matrix on a periodic list with a vector
+subroutine test_periodic_gen(error, complete)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   !> Use the complete instead of the upper triangular list
+   logical, intent(in) :: complete
+
+   real(wp), parameter :: cutoff = 12.0_wp
+   type(structure_type) :: mol
+   type(csr_list) :: list
+   integer :: iat, jat, itr
+   integer(i8) :: kat, img
+   real(wp) :: r2
+   real(wp), allocatable :: trans(:, :), dense(:, :), mat(:), x(:), y(:), yref(:)
+
+   call get_structure(mol, "x05")
+   call get_lattice_points(mol%periodic, mol%lattice, cutoff, trans, error)
+   if (allocated(error)) return
+
+   call new_csr_list(list, mol, error, cutoff=cutoff, trans=trans, complete=complete)
+   if (allocated(error)) return
+
+   ! Dense reference, summed over all images within the cutoff
+   allocate(dense(mol%nat, mol%nat), source=0.0_wp)
+   do iat = 1, mol%nat
+      do jat = 1, mol%nat
+         do itr = 1, size(trans, 2)
+            r2 = sum((mol%xyz(:, iat) - mol%xyz(:, jat) - trans(:, itr))**2)
+            if (r2 > cutoff**2 .or. r2 < epsilon(1.0_wp)) cycle
+            dense(jat, iat) = dense(jat, iat) + exp(-0.1_wp * r2)
+         end do
+      end do
+   end do
+
+   ! The images of each pair are summed into its single matrix element
+   allocate(mat(size(list%nlat)), source=0.0_wp)
+   do iat = 1, mol%nat
+      do kat = list%inl(iat), list%inl(iat + 1) - 1
+         jat = list%nlat(kat)
+         do img = list%inltr(kat), list%inltr(kat + 1) - 1
+            r2 = sum((mol%xyz(:, iat) - mol%xyz(:, jat) &
+               & - list%trans(:, list%nltr(img)))**2)
+            mat(kat) = mat(kat) + exp(-0.1_wp * r2)
+         end do
+      end do
+   end do
+
+   allocate(x(mol%nat), y(mol%nat))
+   x(:) = [(sin(real(iat, wp)), iat = 1, mol%nat)]
+   yref = matmul(dense, x)
+   if (complete) then
+      call spgemv_csr(mol%nat, mat, list%inl, list%nlat, x, y)
+   else
+      call spsymv_csr(mol%nat, mat, list%inl, list%nlat, x, y)
+   end if
+
+   if (any(abs(y - yref) > thr)) then
+      call test_failed(error, "Sparse product on the periodic list does not match")
+      print"(3es21.14)", y - yref
+   end if
+
+end subroutine test_periodic_gen
+
+
+subroutine test_spsymv_periodic(error)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   call test_periodic_gen(error, complete=.false.)
+
+end subroutine test_spsymv_periodic
+
+
+subroutine test_spgemv_periodic(error)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   call test_periodic_gen(error, complete=.true.)
+
+end subroutine test_spgemv_periodic
+
 
 end module test_csrlist_linal
